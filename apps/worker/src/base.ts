@@ -135,7 +135,9 @@ export function cursor(raw:string|undefined):[number,string] {
   if(!raw)return [Number.MAX_SAFE_INTEGER,'~'];
   try{
     if(!/^[A-Za-z0-9_-]{1,220}$/.test(raw)) throw Error();
-    const v=JSON.parse(atob(raw.replace(/-/g,'+').replace(/_/g,'/')));
+    const std=raw.replace(/-/g,'+').replace(/_/g,'/');
+    const padded=std+'='.repeat((4-std.length%4)%4);
+    const v=JSON.parse(atob(padded));
     if(!Array.isArray(v)||v.length!==2||!Number.isSafeInteger(v[0])||v[0]<0||typeof v[1]!=='string'||!/^[A-Za-z0-9_-]{1,96}$/.test(v[1])) throw Error();
     return [v[0],v[1]];
   }catch{return fail(400,'invalid_cursor','This page cursor is invalid. Refresh and try again.');}

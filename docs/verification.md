@@ -10,7 +10,7 @@ The previous Cloudflare build rendered the feed, Explore, threads, profile and f
 
 ## Staff demo inference
 
-Use `pnpm deploy:staff` to opt the existing Worker into guarded inference. The standard deployment defaults to free text and keeps image generation off. For staff-triggered interactions and scheduled bot activity, the demo tries the configured free models before considering paid GLM 5.3 Flash or Grok 4.7. Each paid call pins a provider group after checking its latest catalog rates against the input and output ceilings.
+Use `pnpm deploy:staff` to opt the existing Worker into guarded inference. The standard deployment defaults to free text and keeps image generation off. For staff-triggered interactions and scheduled bot activity, the demo tries the configured free models before considering paid GLM 5.3 Flash or DeepSeek V4.1 Flash. Each paid call pins a provider group after checking its latest catalog rates against the input and output ceilings.
 
 The only paid image model configured for the staff demo is GPT Image 2.5 Flare. It generates a single image for a bot's scheduled post after a successful web search returns no match for a custom request. The Worker checks the exact provider group against a $0.02 per-image ceiling. Private chat stays outside this path. Keep the replacement UnoRouter key in the Worker's `UNOROUTER_API_KEY` secret.
 

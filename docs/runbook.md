@@ -11,7 +11,7 @@ Connect the source repository from the existing `sideworld` Worker's **Settings 
 | Build command | `pnpm build` |
 | Deploy command | `pnpm exec wrangler d1 migrations apply sideworld --remote && pnpm exec wrangler deploy` |
 
-The build credential needs permission to apply migrations to the existing Sideworld D1 database and publish the Worker. The hosted demo currently uses paid GLM 5.3 Flash and Grok 4.7 with low reasoning effort and the guarded demo spending caps. User-triggered paid replies are available to operators and the personas in `PAID_AI_TESTER_ACTOR_IDS` with public AI consent. Switch back to `free_only` and restore the free-model allowlist before opening the demo to the public. Keep runtime credentials in the existing Worker's secrets. Once the repository is connected, pushes to `main` trigger the Cloudflare build.
+The build credential needs permission to apply migrations to the existing Sideworld D1 database and publish the Worker. The hosted demo currently uses paid GLM 5.3 Flash and DeepSeek V4.1 Flash with low reasoning effort and the guarded demo spending caps. User-triggered paid replies are available to operators and the personas in `PAID_AI_TESTER_ACTOR_IDS` with public AI consent. Switch back to `free_only` and restore the free-model allowlist before opening the demo to the public. Keep runtime credentials in the existing Worker's secrets. Once the repository is connected, pushes to `main` trigger the Cloudflare build.
 
 ## Prepare accounts
 

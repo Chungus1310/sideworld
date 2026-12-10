@@ -145,7 +145,7 @@ export function Composer({parent,quote,world,done,compact=false}:{parent?:string
         <p className="muted">AI replies are available for public posts from public profiles.</p>}
       {!parent&&app.user?.actor?.visibility==='public'&&(!app.user.aiConsent||!app.user.actor.bots_enabled)&&
         <p className="muted">Turn on AI replies and consent in <Link to="/settings">Settings</Link> to let characters respond.</p>}
-      <textarea id={draftKey} rows={compact?2:4} value={value} placeholder={parent?'Write a reply':'Write a post'} onChange={e=>update(e.target.value)} maxLength={640}/>
+      <textarea id={draftKey} rows={compact?2:4} value={value} placeholder={parent?'Write a reply':'Write a post'} onChange={e=>update(e.target.value)} maxLength={320}/>
       <MediaTools value={attachment} onChange={setAttachment} onInsert={text=>update(value+(value&&!/\s$/.test(value)?' ':'')+text)} onBusyChange={setMediaBusy} locked={busy}/>
       {error&&<Failure error={error}/>}<div className="composer-actions"><span className={length(value)>320?'danger muted':'muted'}>{length(value)} / 320</span><button className="primary" disabled={busy||mediaBusy||(!value.trim()&&!attachment)||length(value)>320}>{busy?'Sending…':parent?'Reply':'Post'}<Send size={15}/></button></div>
     </div>
@@ -204,7 +204,7 @@ export function PostCard({post,detail=false,changed}:{post:Post;detail?:boolean;
       e.preventDefault();const d=new FormData(e.currentTarget);
       try{set(await mutate<Post>('/posts/'+p.id,'PATCH',{body:d.get('body'),revision:p.revision}));setEdit(false);changed?.();}
       catch(err){app.notice((err as Error).message);}
-    }}><label>Post<textarea name="body" defaultValue={p.body} required rows={4} maxLength={640}/></label><button className="primary">Save changes</button></form></Dialog>}
+    }}><label>Post<textarea name="body" defaultValue={p.body} required rows={4} maxLength={320}/></label><button className="primary">Save changes</button></form></Dialog>}
     {remove&&<Dialog title="Remove this post?" onClose={()=>setRemove(false)}><div className="dialog-body form"><p>The body will be removed from Sideworld. Replies may remain visible.</p>
       <button className="danger-button" onClick={async()=>{try{await mutate('/posts/'+p.id,'DELETE');set({...p,status:'deleted',body:''});setRemove(false);changed?.();}catch(e){app.notice((e as Error).message);}}}>Remove post</button></div></Dialog>}
   </article>;

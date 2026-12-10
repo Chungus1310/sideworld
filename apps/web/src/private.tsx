@@ -78,7 +78,7 @@ export function ConversationPage(){
           e.preventDefault();if(busy==='send'||mediaBusy)return;
           const payload={body:value.trim(),media:attachment?.id};
           void act('send',async()=>{await mutate(location+'/messages','POST',payload,idempotency(payload));setValue('');setAttachment(null);reload();});
-        }}><label className="sr-only" htmlFor="dm-text">Message</label><textarea id="dm-text" value={value} onChange={e=>setValue(e.target.value)} maxLength={2000} rows={2} placeholder="Write a message"/>
+        }}><label className="sr-only" htmlFor="dm-text">Message</label><textarea id="dm-text" value={value} onChange={e=>setValue(e.target.value)} maxLength={1000} rows={2} placeholder="Write a message"/>
           <MediaTools key={id} value={attachment} onChange={setAttachment} onInsert={text=>setValue(value+(value&&!/\s$/.test(value)?' ':'')+text)} onBusyChange={setMediaBusy} locked={busy==='send'}/>
           <div className="dm-actions"><small className="muted">{length(value)} / 1000</small><button className="primary" disabled={busy==='send'||mediaBusy||(!value.trim()&&!attachment)||length(value)>1000}>Send <Send size={16}/></button></div></form>:
           <div className="private-info">This conversation is read only.</div>}

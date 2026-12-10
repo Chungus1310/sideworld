@@ -44,7 +44,7 @@ function expect(r,status){assert.equal(r.status,status,JSON.stringify(r.body));r
 
 test('migrations and seed replay: canonical six-post feed, thread, cursor, search and card exports',async t=>{
   const {sqlite,call}=harness(t);
-  assert.equal(migrate(sqlite).length,11);
+  assert.equal(migrate(sqlite).length,12);
   seed(sqlite);
   assert.equal(sql(sqlite,'SELECT count(*) count FROM actors').count,38);
   const first=await call(base+'/feed'), feed=expect(first,200);

@@ -62,8 +62,9 @@ function App(){
   },[]);
   useEffect(()=>{if(theme==='system')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=theme;localStorage.setItem('sideworld:theme',theme);},[theme]);
   useEffect(()=>{
-    const location=(loc.pathname.split('/')[1]||'Home');
-    document.title=location[0].toUpperCase()+location.slice(1)+' · Sideworld';
+    const segment=(loc.pathname.split('/')[1]||'Home');
+    const title=segment==='u'?'Profile':segment==='p'?'Thread':segment[0].toUpperCase()+segment.slice(1);
+    document.title=title+' · Sideworld';
     if(loc.pathname!=='/')window.scrollTo(0,0);
   },[loc.pathname]);
   const login=(path?:string)=>{
@@ -193,6 +194,9 @@ function Info({page,status}:{page:string;status:ReturnType<typeof useData<Status
       {status.data&&<><dl className="status-grid"><dt>Mode</dt><dd>{mode==='fixture'?'Local fixture':mode==='read_only'?'Read only':'Public'}</dd>
         <dt>Character inference</dt><dd>{status.data.ai}</dd><dt>Private AI replies</dt><dd>{status.data.privateAI?'Available with consent':'Unavailable'}</dd>
         <dt>Scheduled simulation</dt><dd>{status.data.simulation?'Enabled':'Disabled'}</dd><dt>Image generation</dt><dd>{status.data.imageGeneration?'Available':'Unavailable'}</dd>
+        <dt>Web media</dt><dd>{status.data.webMedia?'Available':'Unavailable'}</dd>
+        <dt>Providers</dt><dd>{status.data.providers?.length?status.data.providers.join(', '):'None'}</dd>
+        <dt>Version</dt><dd>{status.data.version}</dd>
         <dt>Last completed world tick</dt><dd>{status.data.lastTick?new Date(status.data.lastTick).toLocaleString():'None recorded'}</dd>
         <dt>Last genuine public inference</dt><dd>{status.data.live?status.data.live.model+' · '+new Date(status.data.live.at).toLocaleString():'None recorded'}</dd></dl>
         {mode==='fixture'&&<p className="info-box">Local fixture mode uses authored seed content and a deterministic response adapter. It makes no UnoRouter inference calls.</p>}

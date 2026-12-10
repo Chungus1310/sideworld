@@ -74,7 +74,7 @@ export async function planTick(env:Env,now:number){
   const goal=episode?.goal??(fixture?patch.goal:poster.goal);
   const live=ready&&!fixture&&!episode, outcome=live?'pending':'recorded';
   const statements:Statement[]=[
-    sql(db,"INSERT OR IGNORE INTO ticks(id,world,slot,seed,status,selected,created_at,finished_at) SELECT ?,?,?,?,?,?,?,? WHERE changes()=1",
+    sql(db,"INSERT OR IGNORE INTO ticks(id,world,slot,seed,status,selected,created_at,finished_at) VALUES(?,?,?,?,?,?,?,?)",
       tick,poster.world,slot,seed,picked.length&&ready?'active':episode?'complete':'skipped',JSON.stringify(picked.map(a=>a.id)),now,picked.length&&ready?null:now),
     sql(db,`UPDATE actor_runtime SET mood=CASE WHEN ? THEN mood ELSE ? END,
       goal=CASE WHEN ? THEN goal ELSE ? END,location=CASE WHEN ? THEN location ELSE ? END,due_at=?,fictional_at=?,version=version+1
@@ -82,14 +82,14 @@ export async function planTick(env:Env,now:number){
       AND NOT EXISTS(SELECT 1 FROM actor_life_events WHERE actor_id=? AND status='pending')`,
       Number(!fixture),patch.mood,Number(!fixture&&!episode),goal,Number(!fixture&&!episode),location,patch.dueAt,clock,poster.id,poster.version,tick,now,poster.id),
     sql(db,`INSERT OR IGNORE INTO actor_life_events(id,actor_id,tick_id,location,summary,caption,created_at,status,origin,consequence,next_goal,fictional_at)
-      SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1`,event,poster.id,tick,location,summary,episode?.post??moment?.post??'',now,outcome,
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,event,poster.id,tick,location,summary,episode?.post??moment?.post??'',now,outcome,
       episode?'authored':fixture?'fixture':'fallback',episode?.consequence??'',goal,clock),
   ];
   if(episode)statements.push(...await publishCastEpisode(db,episode,event,poster.id,poster.world,now));
   else if(ready)statements.push(jobInsert(db,{job:id(),kind:'world',owner:null,actor:poster.id,subject:tick,target:poster.world,version:poster.card_version,
     dedupe:'tick:'+event,priority:30,due:now+(isFixture(env)?0:1000+actorSeed%30_000),now,
     payload:JSON.stringify({repliers,postId}),maxAttempts:9},
-    'changes()=1'));
+    '1'));
   statements.push(sql(db,`UPDATE ticks SET status=CASE WHEN EXISTS(SELECT 1 FROM actor_life_events l WHERE l.tick_id=ticks.id AND l.origin='authored') THEN 'complete' ELSE 'skipped' END,
     finished_at=? WHERE id=? AND status='active'
     AND NOT EXISTS(SELECT 1 FROM jobs WHERE kind='world' AND subject=?)`,now,tick,tick));

@@ -19,7 +19,9 @@ export function clerkConfig(env:Env) {
 }
 function bytes(encoded:string){
   if(!/^[A-Za-z0-9_-]+$/.test(encoded))throw Error('Invalid token encoding');
-  return Uint8Array.from(atob(encoded.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+  const std=encoded.replace(/-/g,'+').replace(/_/g,'/');
+  const padded=std+'='.repeat((4-std.length%4)%4);
+  return Uint8Array.from(atob(padded),c=>c.charCodeAt(0));
 }
 async function clerkKeys(issuer:string,now:number):Promise<ClerkKey[]>{
   const saved=cache.get(issuer);

@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { checkAttachment } from './media.ts';
 import { hashtags, mentions, reportCategories, searchTerms, LIMITS } from '../../../packages/contracts/src/index.ts';
 import { actorCols,actorDto,actorList,actorProjection,blockAgainst,blockPair,botEligible,cte,ctx,downloadable,fromPosts,getActor,getPost,jobInsert,muteAgainst,postDto,postProjection,postWhere,removePost,visibleActor } from './access.ts';
-import { all,body,content,cursor,enumOf,fail,id,integer,isFixture,jsonify,member,one,paged,rate,run,saveKey,session,sql,text,viewer,withDuplicate,type Binding,type Database,type Row } from './base.ts';
+import { all,body,content,cursor,encodeCursor,enumOf,fail,id,integer,isFixture,jsonify,member,one,paged,rate,run,saveKey,session,sql,text,viewer,withDuplicate,type Binding,type Database,type Row } from './base.ts';
 import { publicReplyReady } from './inference.ts';
 import { observe } from './jobs.ts';
 export const social=new Hono<Binding>();
@@ -267,7 +267,7 @@ social.get('/search',async c=>{
        GROUP BY t.tag ORDER BY count DESC,t.tag LIMIT 20`,...ctx(c),tag,tag+'\uffff'):[]
   ]);
   const selected=kind==='actors'?actors:posts, last=selected[19];
-  const nextCursor=kind!=='all'&&selected.length>20&&last?btoa(JSON.stringify([last.created_at,last.id])).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_'):undefined;
+  const nextCursor=kind!=='all'&&selected.length>20&&last?encodeCursor(last.created_at,last.id):undefined;
   return jsonify(c,{actors:actors.slice(0,20).map(actorDto),posts:posts.slice(0,20).map(postDto),tags},{nextCursor});
 });
 social.get('/notifications',async c=>{

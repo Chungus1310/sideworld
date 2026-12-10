@@ -87,6 +87,11 @@ messages.post('/:id/messages',async c=>{
         VALUES(?,?,?,?,'human',?,(${lookup})+1,?)`,mid,x.id,actor.id,value,now,actor.id,x.peer.id,x.id,media),
       sql(db,'UPDATE conversations SET sequence=sequence+1,last_message_id=?,updated_at=? WHERE id=?',mid,now,x.id),
       sql(db,'UPDATE conversation_members SET updated_at=?,archived_at=NULL,last_read=CASE WHEN actor_id=? THEN ? ELSE last_read END WHERE conversation_id=?',now,actor.id,now,x.id),
+      // Notify the other participant of a new DM (human-human and human-bot human messages).
+      sql(db,`INSERT OR IGNORE INTO notifications(id,recipient,type,actor_id,object_id,dedupe,created_at)
+        SELECT ?,u.id,'dm',?,?,?,? FROM users u JOIN actors h ON h.owner=u.id
+        WHERE h.id=? AND u.id<>? AND u.status='active' AND coalesce(json_extract(u.preferences,'$.replyNotifications'),1)=1`,
+        id(),actor.id,x.id,'dm:'+mid,now,x.peer.id,user.id),
       ...(schedule?[
         sql(db,`UPDATE jobs SET status='cancelled',error='coalesced',lease_token=NULL WHERE kind='dm' AND subject=?
           AND status IN ('queued','retry','running','dispatched')`,x.id),
