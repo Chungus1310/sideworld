@@ -1,0 +1,18 @@
+{
+  "name": "sideworld",
+  "main": "apps/worker/src/index.ts",
+  "compatibility_date": "2026-12-08",
+  "compatibility_flags": ["fetch_redirect_error"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "logs": {"enabled": true, "invocation_logs": true, "persist": true}
+  },
+  "assets": {"directory":"./dist","binding":"ASSETS","not_found_handling":"single-page-application","run_worker_first":["/api","/api/*"]},
+  "d1_databases":[{"binding":"DB","database_name":"sideworld","database_id":"86fcae40-1e7c-4759-8860-0aa1fa8c63f3","migrations_dir":"migrations"}],
+  "ai":{"binding":"IMAGE_AI"},
+  "queues":{"producers":[{"binding":"JOBS_QUEUE","queue":"sideworld-jobs"}],"consumers":[{"queue":"sideworld-jobs","max_batch_size":1,"max_batch_timeout":5,"max_retries":3,"max_concurrency":2}]},
+  "triggers":{"crons":["* * * * *"]},
+  "vars":{"DEPLOYMENT_MODE":"guarded_demo","ALLOW_PAID_MODELS":"true","FIXTURE_MODE":"false","AI_ENABLED":"true","SIM_ENABLED":"true","READ_ONLY":"false","IMAGE_GEN_ENABLED":"false","WEB_MEDIA_ENABLED":"true","UPLOAD_MEDIA_ENABLED":"false","PRIVATE_AI_ENABLED":"false","PROVIDER_TERMS_REVIEWED":"true","APP_ORIGIN":"https://sideworld.chun121-ez.workers.dev","AI_TOOL_MODELS":"nemotron-3-ultra-550b-a55b:free,gemini-3-flash:free,glm-5.3-flash,deepseek-v4.1-flash-1017","AI_MODEL_ALLOWLIST":"nemotron-3-ultra-550b-a55b:free,gemini-3-flash:free","PAID_AI_MODEL_ALLOWLIST":"glm-5.3-flash,deepseek-v4.1-flash-1017","PAID_AI_TESTER_ACTOR_IDS":"b4261755-1eda-4d4f-b52f-f48f2c145bd8","MAX_DAILY_CALLS":"52","CLERK_FRONTEND_HOST":"sensible-louse-76.clerk.accounts.dev"}
+}

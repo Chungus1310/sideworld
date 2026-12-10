@@ -1,0 +1,42 @@
+{
+  "name": "sideworld",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --experimental-transform-types scripts/local.mjs",
+    "dev:ui": "vite --configLoader native --host 127.0.0.1",
+    "dev:worker": "wrangler dev --local",
+    "build": "vite build --configLoader native",
+    "typecheck": "tsc --noEmit",
+    "lint": "node scripts/lint.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-transform-types --test --test-isolation=none --test-timeout=10000 tests/*.test.mjs",
+    "test:e2e": "node --test --test-isolation=none --test-timeout=45000 tests/browser.e2e.mjs",
+    "db:migrate:local": "node --experimental-transform-types scripts/local.mjs migrate",
+    "seed:local": "node --experimental-transform-types scripts/local.mjs seed",
+    "preflight": "node scripts/preflight.mjs",
+    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build",
+    "deploy": "node scripts/preflight.mjs --production && pnpm verify && npx --yes wrangler@4.172.1 d1 migrations apply sideworld --remote && npx --yes wrangler@4.172.1 deploy",
+    "deploy:staff": "node scripts/preflight.mjs --production && pnpm verify && npx --yes wrangler@4.172.1 d1 migrations apply sideworld --remote && npx --yes wrangler@4.172.1 deploy --var DEPLOYMENT_MODE:guarded_demo ALLOW_PAID_MODELS:true PAID_AI_MODEL_ALLOWLIST:glm-5.3-flash,deepseek-v4.1-flash-1017 IMAGE_GEN_ENABLED:true",
+    "smoke": "node scripts/smoke.mjs",
+    "db:migrate:worker": "wrangler d1 migrations apply sideworld --local",
+    "seed:worker": "wrangler d1 execute sideworld --local --file=fixtures/seed.sql"
+  },
+  "dependencies": {
+    "hono": "4.13.13",
+    "lucide-react": "0.562.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "react-router": "7.18.2"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.18",
+    "typescript": "5.9.3",
+    "vite": "7.3.6",
+    "@types/react-dom": "19.2.4",
+    "wrangler": "4.171.1"
+  }
+}

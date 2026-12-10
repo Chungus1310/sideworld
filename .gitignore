@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.sideworld/
+.wrangler/
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example
+test-results/
+playwright-report/
+coverage/
+*.sqlite*
+*.log
+/sideworld-project.zip
+/Sideworld-Roleplay.zip
+/Sideworld-Timeline.zip
+
