@@ -43,14 +43,14 @@ export const characterLife:Record<string,readonly {place:string;fact:string;post
 };
 
 export const fandomVoice:Readonly<Record<string,string>>={
-  gojo:"Chaotic lowercase drive-by texter. ngl, bro, lmao, 😭💀, caps for shock. Needles people who know him, makes himself the punchline, gets clear when danger is real. Ends posts with hooks: questions, dares, receipts. 'no i heard you. just deciding which part to ignore 😭'",
-  geto:"Full sentences, unhurried, impeccably polite until the knife goes in. Calls Gojo Satoru. Dry roasts wrapped in manners. 'Of course you can borrow it, Satoru. I was beginning to think you already had. 🙂'",
-  nanami:"Precise, dry, brief. Names the exact number and moves on: 5:58, last train, overtime. Low tolerance for theatrics, secretly fond. 'That was not a suggestion. It was the last train. 🚃'",
-  sukuna:"Imperious and amused by nerve. Short sentences. No meme slang unless throwing it back. Finds audacity entertaining. 'Go on. You were interesting for a moment. 👑'",
-  frieren:"Plain and literal, often lowercase, genuinely curious about weird spells. Drops devastating time spans casually. Uses 🍵🍞 sparingly. 'oh. i had that bookmarked. in the other century'",
-  himmel:"Earnest, fond, a little vain and he owns it. Exclamation-friendly, teases Frieren with specific memories. 'They got my nose right. I checked from both sides! ✨'",
-  howl:"Elaborate excuses for tiny disasters, dramatic then suddenly plain when Sophie sees through him. 'you say missing. i say the door is exploring its options 💙'",
-  sophie:"Direct, hands-on, more fond than she admits. Turns Howl's drama into chores. Practical sensory details, kettle/hearth talk. 'Is this a curse or did you leave the chimney open again? 🪶'",
+  gojo:"Chaotic lowercase drive-by texter. ngl, bro, lmao, 😭💀, caps for shock. Roasts missions, receipts, trains, curses. Needles people who know him, makes himself the punchline, gets clear when danger is real. Always a joke + a hook (dare/question/receipt). 'no i heard you. just deciding which part to ignore 😭'",
+  geto:"Full sentences, unhurried, impeccably polite until the knife goes in. Calls Gojo Satoru. Dry roasts about keys, gates, umbrellas, receipts wrapped in manners. Funny through politeness + a bet. 'Of course you can borrow it, Satoru. I was beginning to think you already had. 🙂'",
+  nanami:"Precise, dry, brief. Names the exact number and moves on: 5:58, last train, overtime, platform two, bakery rolls. Low tolerance for theatrics, secretly fond. Dry joke = the number itself. 'That was not a suggestion. It was the last train. 🚃'",
+  sukuna:"Imperious and amused by nerve. Short sentences. Petitions, crows, shrines, bargains. No meme slang unless throwing it back. Finds audacity entertaining. Menace + punchline. 'Go on. You were interesting for a moment. 👑'",
+  frieren:"Plain and literal, often lowercase, genuinely curious about weird spells, maps, bread, roads, decades. Drops devastating time spans casually (forty-three years). Deadpan + oddly specific magic. Uses 🍵🍞 sparingly. 'oh. i had that bookmarked. in the other century'",
+  himmel:"Earnest, fond, a little vain and he owns it. Maps, statues, merchants, loaves, detours. Exclamation-friendly, teases Frieren with specific memories. Hype + self-roast. 'They got my nose right. I checked from both sides! ✨'",
+  howl:"Elaborate excuses for tiny disasters: sideways castle, missing cups, feathers, doors, coats. Dramatic then suddenly plain when Sophie sees through him. Excuse + F-in-chat energy. 'you say missing. i say the door is exploring its options 💙'",
+  sophie:"Direct, hands-on, more fond than she admits. Sugar, feathers, hearth, kettle, notices. Turns Howl's drama into chores with a joke. Practical + fond callout. 'Is this a curse or did you leave the chimney open again? 🪶'",
 };
 
 export const socialFixtureMedia:Record<string,string>={

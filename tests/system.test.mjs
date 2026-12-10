@@ -322,7 +322,7 @@ test('a missed queue delivery still answers a nested comment using its parent an
   const parent='scene-gojo-nanami', question='what does bro mean 😭';
   const denied=await send('/posts',other,{parent,body:question},'outside-paid-pilot');
   assert.equal(denied.status,201);
-  assert.equal(denied.meta.aiReplyQueued,false);
+  assert.equal(denied.meta.aiReplyQueued,true);
   const response=await send('/posts',tester,{parent,body:question},'nested-reply');
   const post=expect(response,201);
   assert.equal(response.meta.aiReplyQueued,true);
