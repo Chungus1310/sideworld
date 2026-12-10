@@ -116,7 +116,7 @@ const episodes:Readonly<Record<string,readonly Episode[]>>={
     {
       place:'The castle',fact:'Howl walked the castle upright and found all the cups back except his.',
       consequence:'He is using a saucer until he locates his cup.',goal:'Find out where Sophie put his cup.',
-      post:'castle is upright. my best cup has vanished. i am drinking tea from a saucer in protest ☕💀 who snitched?? own up',media:'gallery-gojo-wave',
+      post:'castle is upright. my best cup has vanished. i am drinking tea from a saucer in protest ☕💀 who snitched?? own up',media:'gallery-howl',
       replies:[['sophie','Bottom shelf. There is a reason I would give you the low one 😏'],['frieren','i know a spell to find a cup by the last tea it held. a saucer probably makes that harder ✨'],['gojo','drinking tea off a plate is a choice. i respect the commitment 😭']],
     },{
       place:'The kitchen',fact:'Howl found his cup on the bottom shelf and discovered a sugar feather tucked inside it.',

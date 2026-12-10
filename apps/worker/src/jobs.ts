@@ -39,14 +39,16 @@ export async function planTick(env:Env,now:number){
   const fixture=isFixture(env);
   // Global 3/hour cadence: one auto post per 20-minute slot, constant intervals.
   const slot=Math.floor(now/SLOT),tick='auto-'+slot,seed=stableHash(tick),ready=flags.ai&&inferenceReady(env,fixture);
-  const authored=!fixture&&(env.DEPLOYMENT_MODE==='guarded_demo'||!ready);
+  // Scripted cast episodes are outage fallback only — never prefer them over live LLM when ready.
+  // (guarded_demo still uses live inference; authored kicks in only if catalog/budget/keys fail.)
+  const authored=!fixture&&!ready;
   if(await one(db,'SELECT id FROM ticks WHERE id=?',tick))return;
   const eligible=await all<Row&{id:string;owner:string|null;due_at:number;last_post_at:number|null}>(db,`SELECT a.id,a.name,a.owner,a.tags,a.world,a.version card_version,
     r.due_at,r.last_post_at,r.activity,r.version,r.fictional_at,r.goal,r.location,
     (SELECT l.summary FROM actor_life_events l WHERE l.actor_id=a.id ORDER BY l.fictional_at DESC,l.id DESC LIMIT 1) last_event,
     (SELECT count(*) FROM actor_life_events l WHERE l.actor_id=a.id AND l.origin='authored' AND l.status='recorded') authored_count
     FROM actor_runtime r JOIN actors a ON a.id=r.actor_id JOIN character_cards k ON k.actor_id=a.id
-    WHERE a.id NOT LIKE 'seed-%' AND ${botEligible('a','k')}
+    WHERE ${botEligible('a','k')}
       AND NOT EXISTS(SELECT 1 FROM actor_life_events l WHERE l.actor_id=a.id AND l.status='pending')
     ORDER BY r.due_at,r.actor_id LIMIT 24`,);
   if(!eligible.length){
@@ -168,11 +170,13 @@ async function ambientReplies(db:Database,post:string,world:string,body:string,n
 
 async function publishCastEpisode(db:Database,episode:NonNullable<ReturnType<typeof castEpisode>>,event:string,actor:string,world:string,now:number){
   const post=id();
+  // Outage fallback must never go bare: default to the character's own gallery still when the episode omits media.
+  const fallbackMedia=actor.startsWith('fandom-')?'gallery-'+actor.slice(7):null;
   const statements=[sql(db,`INSERT OR IGNORE INTO posts(id,author,body,kind,world,source,created_at,action_key,media_id)
     SELECT ?,a.id,?,'post',?,'simulation',?,?,(SELECT id FROM media WHERE id=? AND status='approved')
     FROM actors a JOIN character_cards k ON k.actor_id=a.id
     WHERE a.id=? AND ${botEligible('a','k')} AND EXISTS(SELECT 1 FROM actor_life_events WHERE id=? AND status='recorded')`,
-  post,episode.post,world,now,'authored:'+event,episode.media??null,actor,event)];
+  post,episode.post,world,now,'authored:'+event,episode.media??fallbackMedia,actor,event)];
   for(const [handle,body] of episode.replies){
     const reply=id(), speaker='fandom-'+handle;
     statements.push(sql(db,`INSERT OR IGNORE INTO posts(id,author,body,kind,parent,root,depth,world,source,created_at,action_key)
