@@ -179,7 +179,10 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
   const system=socialPrompt+(input.kind==='dm'?'':timelineStyle)+replyStyle+(world?lifePrompt:'')+combined;
   const prompt=JSON.stringify(input), output=maxTokens(input);
   const tokens=new TextEncoder().encode(system+prompt).byteLength+output;
-  if(tokens>15_000)throw new InferenceError('context_limit',null);
+  // Combined world ticks carry 1 poster + up to 3 repliers with full recall; DMs carry
+  // up to 20 messages + 12 memories. Cap at 24k bytes so the requested 12-15k of memory
+  // actually fits alongside system + output (all configured models allow 32k+ context).
+  if(tokens>24_000)throw new InferenceError('context_limit',null);
   const paidConfigured=fixtureMode?[]:paidModels(env);
   // Production policy: every consenting user gets replies. Paid is primary for user-triggered
   // threads (react/dm/wave), free-first only for automated world ticks. Budgets (12 react/day,
