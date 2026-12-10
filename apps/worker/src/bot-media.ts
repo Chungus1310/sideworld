@@ -67,8 +67,20 @@ async function findCommons(env:Env,intent:MediaIntent,now:number){
 export async function resolveBotMedia(env:Env,intent:MediaIntent,actor:string,now:number){
   if(!webMediaReady(env))return null;
   const existing=await findCommons(env,intent,now);
-  if(existing||intent.kind!=='custom'||!intent.description||!imageGenerationReady(env))return existing;
-  return generateBotImage(env,intent.description,actor,now);
+  if(existing)return existing;
+  if(intent.kind==='custom'&&intent.description&&imageGenerationReady(env))return generateBotImage(env,intent.description,actor,now);
+  // Fallback: Commons has no free anime GIFs — reuse an approved gallery still/GIF so posts never go bare.
+  // Deterministic per query+actor so retries don't flip-flop and cache stays warm.
+  if(intent.kind==='image'||intent.kind==='gif'){
+    const gallery=await env.DB.prepare(`SELECT id FROM media WHERE origin='gallery' AND status='approved' ORDER BY id LIMIT 24`).all<{id:string}>().catch(()=>({results:[]})) as unknown as {results:{id:string}[]};
+    const ids=(gallery?.results??[]).map(r=>r.id);
+    if(ids.length){
+      let h=2166136261; const s=intent.query.toLowerCase()+':'+actor;
+      for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);
+      return ids[(h>>>0)%ids.length];
+    }
+  }
+  return null;
 }
 
 async function generateBotImage({DB,IMAGE_AI}:Env,prompt:string,actor:string,now:number){
