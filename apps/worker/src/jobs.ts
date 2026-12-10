@@ -72,7 +72,7 @@ export async function planTick(env:Env,now:number){
   const moment=choices?.length?choices[actorSeed%choices.length]:undefined;
   const location=episode?.place??(fixture?moment?.place??patch.location:poster.location);
   const summary=episode?.fact??(fixture?moment?.fact??poster.name+' spent some time '+patch.routine+' '+location+'.':
-    poster.name+' had a quiet interval and kept their plans open.');
+    poster.name+' pushed "'+patch.goal+'" at '+location+' after '+patch.routine+'.');
   const goal=episode?.goal??(fixture?patch.goal:poster.goal);
   const live=ready&&!fixture&&!episode, outcome=live?'pending':'recorded';
   const statements:Statement[]=[
