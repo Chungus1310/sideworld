@@ -77,15 +77,20 @@ export function validateActions(input:unknown,allowed:Permission[],life=false):{
     }
     seen.add(match.actorId);
     if(type==='skip')continue;
-    if(type!==match.kind||target!==match.target||typeof text!=='string'||unsafeControls.test(text)||!text.trim()||length(text)>(type==='dm'?640:320)) {
+    if(type!==match.kind||target!==match.target||typeof text!=='string'||unsafeControls.test(text)||!text.trim()) {
       structuralError=true;continue;
     }
-    if(assess(text).decision!=='allow'||importedAuthority.test(text)||/https?:|<\/?[a-z]|\[\s*system\s*\]/i.test(text)||
-      mentions(text).some(h=>!match.handles.includes(h))||/(?:^|[^\w/@])@[a-z0-9_]{1,2}\b/i.test(text))continue;
+    // Clamp overlong text instead of failing the whole batch: models regularly
+    // overshoot the limit by a few dozen chars, and dropping one long reply
+    // should never nuke an entire tick. assess/mentions run on the clipped text.
+    const limit=type==='dm'?640:320;
+    const clipped=[...text.trim()].slice(0,limit).join('');
+    if(assess(clipped).decision!=='allow'||importedAuthority.test(clipped)||/https?:|<\/?[a-z]|\[\s*system\s*\]/i.test(clipped)||
+      mentions(clipped).some(h=>!match.handles.includes(h))||/(?:^|[^\w/@])@[a-z0-9_]{1,2}\b/i.test(clipped))continue;
     const attachment=typeof media==='string'&&match.media?.includes(media)?media:undefined;
     const proposedMedia=!attachment&&match.lookup?validateMediaIntent(mediaIntent,match.kind!=='dm'&&!!match.generate):undefined;
     const intent=match.kind!=='dm'||(proposedMedia?.kind==='gif'&&dmGifQueries.some(query=>query===proposedMedia.query))?proposedMedia:undefined;
-    actions.push({type:match.kind,actorId:match.actorId,text:text.trim(),target:match.target,...(attachment?{media:attachment}:{}),...(intent?{mediaIntent:intent}:{})});
+    actions.push({type:match.kind,actorId:match.actorId,text:clipped,target:match.target,...(attachment?{media:attachment}:{}),...(intent?{mediaIntent:intent}:{})});
   }
   return {actions,structuralError};
 }
