@@ -43,7 +43,7 @@ for(const [index,[handle,,,,,,value]] of people.entries()){
     expires_at:{sql:time.sql+'+1814400000'},created_at:stamp});
   put('knowledge',{actor_id:'seed-'+handle,memory_id:memory,learned_via:'direct',learned_at:stamp});
   put('graph_edges',{from_node:'actor:seed-'+handle,to_node:'actor:seed-'+speaker,relation:'observed',scope:'public',scope_id:setting,evidence:memory,strength:2,expires_at:{sql:time.sql+'+1814400000'}});
-  put('actor_relationships',{actor_id:'seed-'+speaker,target:'seed-'+handle,affinity:2,trust:2,tension:handle==='mara'&&speaker==='nia'?3:0,familiarity:5,evidence:memory});
+  put('actor_relationships',{actor_id:'seed-'+speaker,target:'seed-'+handle,affinity:2,trust:2,tension:handle==='levi'&&speaker==='spike'?3:0,familiarity:5,evidence:memory});
  }
 }
 writeFileSync(new URL('../fixtures/seed.sql',import.meta.url),'-- Authored fixture content. This file is reproducible with node scripts/seed.mjs.\n'+rows.join('\n')+'\n');

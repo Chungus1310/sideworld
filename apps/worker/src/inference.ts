@@ -150,7 +150,7 @@ function actionTool(input:InferenceInput){
       ...(world?{lifeEvent:{type:'object',additionalProperties:false,required:Object.keys(lifeLimits),properties:eventFields}}:{}),
       actions:{type:'array',maxItems:input.allowed.length,items:{type:'object',
         additionalProperties:false,required:['type','actorId'],properties:{type:{type:'string',enum:['post','reply','dm','skip']},
-          actorId:{type:'string',enum:input.allowed.map(a=>a.actorId)},text:{type:'string',maxLength:640},target:{type:'string',maxLength:96},media:{type:'string',maxLength:96},
+          actorId:{type:'string',enum:input.allowed.map(a=>a.actorId)},text:{type:'string',maxLength:320,description:'Post or reply text: 320 chars max, must include emoji'},target:{type:'string',maxLength:96},media:{type:'string',maxLength:96},
           mediaIntent:{type:'object',additionalProperties:false,required:['kind','query'],properties:{
             kind:{type:'string',enum:['image','gif','custom']},query:{type:'string',maxLength:65},description:{type:'string',maxLength:240}
           }}
@@ -269,7 +269,11 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
     const parsed=validateActions(received,input.allowed,world);
     const event=world&&received&&typeof received==='object'?validateLifeEvent((received as Row).lifeEvent):undefined;
     const repeats=event&&input.speakers[0]?.recentLife?.some(prior=>prior.summary.toLowerCase()===event.summary.toLowerCase());
-    if(parsed.structuralError||(world&&!fixtureMode&&(!event||repeats)))throw new InferenceError('invalid_model_output',job.attempt===1?70_000:null);
+    if(parsed.structuralError||(world&&!fixtureMode&&(!event||repeats))){
+      console.error(JSON.stringify({error:'invalid_model_output',model,job:job.id,kind:input.kind,structuralError:parsed.structuralError,
+        actions:parsed.actions.length,allowed:input.allowed.map(a=>a.kind+':'+a.actorId),event:!!event,repeats:!!repeats}));
+      throw new InferenceError('invalid_model_output',job.attempt===1?70_000:null);
+    }
     await run(env.DB,"UPDATE inference_runs SET status='validated',actual_tokens=?,provider_id=?,latency=? WHERE id=?",usage,providerId,Date.now()-now,runId);
     return {actions:parsed.actions,event,runId};
   }catch(error){

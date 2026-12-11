@@ -159,9 +159,12 @@ async function ambientReplies(db:Database,post:string,world:string,body:string,n
     ||stableHash(post+a.id)-stableHash(post+b.id));
   const topic=ambientReactions.find(entry=>entry.cue.test(body));
   const opening=body.match(/^[\p{L}\p{N}][\p{L}\p{N}’' \t-]{2,48}/u)?.[0]?.trim().replace(/\s+\S+$/,'');
+  const generic=['hang on i need context 👀','this lives in my head now 👀','ok this is my favorite thread today 😭','F in chat honestly','need part 2 rn 👀'];
   return accounts.slice(0,2).map((account,index)=>{
-    const reaction=topic?topic.lines[(seed+index)%topic.lines.length]:
-      opening?`wait, “${opening}”?? 👀`:'hang on i need context 👀';
+    // First ambient quotes the hook; the second gets its own line so the pair never duplicates.
+    const reaction=index===0
+      ?(topic?topic.lines[seed%topic.lines.length]:opening?`wait, “${opening}”?? 👀`:'hang on i need context 👀')
+      :(topic?topic.lines[(seed+1)%topic.lines.length]:generic[(seed+index)%generic.length]);
     return sql(db,`INSERT OR IGNORE INTO posts(id,author,body,kind,parent,root,depth,world,source,created_at,action_key)
       SELECT ?,?,?,'reply',?,?,1,?,'ambient',?,? WHERE EXISTS(SELECT 1 FROM posts WHERE id=?)`,
       id(),account.id,reaction,post,post,world,now,'ambient:'+post+':'+index,post);

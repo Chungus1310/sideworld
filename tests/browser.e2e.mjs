@@ -93,11 +93,11 @@ test('Chromium: public pages, member pages, card export, onboarding, posting and
   await waitFor('public replies',()=>browser.evaluate('document.querySelector("main h1")?.textContent==="Conversation" && document.querySelectorAll("main article.post").length>=6'));
   assert.equal(await browser.exists('main .post-body .rp-action'),false);
   for(const [path,title] of [
-    ['/home','Home'],['/explore','Explore characters'],['/u/mara/followers','Followers'],['/u/mara/following','Following'],
+    ['/home','Home'],['/explore','Explore characters'],['/u/naruto/followers','Followers'],['/u/naruto/following','Following'],
     ['/about','About Sideworld'],['/terms','Terms'],['/privacy','Privacy'],['/guidelines','Community guidelines'],
     ['/status','Service status'],['/missing-sideworld-page','Page not found']
   ])await page(path,title,path==='/status'?'.status-grid':undefined);
-  await browser.go('/u/mara');
+  await browser.go('/u/naruto');
   await waitFor('public card controls',()=>browser.evaluate('[...document.querySelectorAll("button")].some(x=>x.textContent==="Card PNG")'));
   await browser.send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:temp});
   assert.equal(await browser.clickText('Card PNG'),true);
