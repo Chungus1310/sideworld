@@ -21,8 +21,9 @@ export function Avatar({actor,size='normal'}:{actor:Pick<Actor,'name'|'handle'|'
   const glyph=actor.name.trim().split(/\s+/).slice(0,2).map(s=>Array.from(s)[0]).join('').toUpperCase()||'?';
   const selected=actor.avatar??'';
   const curated=/^[a-z0-9_-]{1,96}$/.test(selected);
-  const url=remoteAvatarUrl(selected)??(curated?
-    selected.startsWith('portrait-')?'/avatars/'+selected.slice(9)+'.png':'/api/v1/media/'+encodeURIComponent(selected):null);
+  // Gallery ids resolve through the media API; anything else is initials or an https URL.
+  // (Legacy 'portrait-*' ids no longer exist — they fall through to the initials glyph.)
+  const url=remoteAvatarUrl(selected)??(curated?'/api/v1/media/'+encodeURIComponent(selected):null);
   return <span className={'avatar avatar-'+size+' '+hue} aria-hidden="true">
     {url&&broken!==url?<img src={url} alt="" referrerPolicy="no-referrer" onError={()=>setBroken(url)} loading="lazy"/>:glyph}
   </span>;

@@ -315,10 +315,12 @@ async function contextFor(env:Env,job:Row,now:number){
       lore:loreFor(card,reference).slice(0,4).map(l=>l.slice(0,200))}];
     // Add repliers: each gets reply permission targeting the pre-generated postId.
     for(const r of combinedRepliers){
+      // Repliers stay lean on purpose: short voice, 3 memories, 1 lore excerpt.
+      // They only need the poster's hook to riff on, not the poster's full history.
       const rcard=JSON.parse(r.definition) as Card;
-      const rmem=await recall(db,r.id,reference,null,now,a.id);
+      const rmem=(await recall(db,r.id,reference,null,now,a.id)).slice(0,3);
       const rvoice=voiceExcerpt([fandomVoice[r.id.startsWith('fandom-')?r.id.slice(7):''],r.voice,
-        rcard.personality.slice(0,400),rcard.description.slice(0,300)].filter(Boolean).join('\n'),r.name,a.name);
+        rcard.personality.slice(0,200),rcard.description.slice(0,140)].filter(Boolean).join('\n'),r.name,a.name);
       const rmedia=['gallery-gojo-wave','gallery-gojo-smirk','gallery-frieren-pat','gallery-frieren-stare'];
       const rown=r.id.startsWith('fandom-')?socialFixtureMedia[r.id.slice(7)]:undefined;
       if(rown&&!rmedia.includes('gallery-'+rown))rmedia.unshift('gallery-'+rown);
@@ -328,7 +330,7 @@ async function contextFor(env:Env,job:Row,now:number){
         recentLife:[],goal:String(r.goal).slice(0,140),
         memory:rmem.map(m=>({channel:'public conversation',speaker:m.speaker,summary:m.summary})),
         relationship:{familiarity:(r as Row).familiarity??0,tension:(r as Row).tension??0,affinity:(r as Row).affinity??0,trust:(r as Row).trust??0},
-        lore:loreFor(rcard,reference).slice(0,2).map(l=>l.slice(0,200))});
+        lore:loreFor(rcard,reference).slice(0,1).map(l=>l.slice(0,200))});
     }
     const scenarioText=String(card.scenario??'').trim();
     const input:InferenceInput={kind:job.kind,allowed,context:{

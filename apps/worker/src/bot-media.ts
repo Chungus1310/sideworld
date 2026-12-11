@@ -26,7 +26,7 @@ async function findGiphy(env:Env,intent:{kind:string;query:string},now:number){
   const cacheKey='gif:'+query;
   const cached=await one<{media_id:string|null}>(env.DB,`SELECT c.media_id FROM media_lookup_cache c LEFT JOIN media m ON m.id=c.media_id
     WHERE c.key=? AND c.expires_at>? AND (c.media_id IS NULL OR m.status='approved')`,cacheKey,now);
-  if(cached)return cached.media_id;
+  if(cached?.media_id)return cached.media_id;
   await rate(env.DB,'bot-giphy:global',24,DAY,now);
   const params=new URLSearchParams({api_key:key,q:intent.query,limit:'8',rating:'pg-13',lang:'en'});
   const response=await fetch('https://api.giphy.com/v1/gifs/search?'+params,{redirect:'error',signal:AbortSignal.timeout(8000),
@@ -67,7 +67,7 @@ async function findCommons(env:Env,intent:MediaIntent,now:number){
   const gif=intent.kind==='gif', key=(gif?'gif:':'image:')+intent.query.toLowerCase();
   const cached=await one<{media_id:string|null}>(env.DB,`SELECT c.media_id FROM media_lookup_cache c LEFT JOIN media m ON m.id=c.media_id
     WHERE c.key=? AND c.expires_at>? AND (c.media_id IS NULL OR m.status='approved')`,key,now);
-  if(cached)return cached.media_id;
+  if(cached?.media_id)return cached.media_id;
   await rate(env.DB,'bot-web-media:global',24,DAY,now);
   const params=new URLSearchParams({
     action:'query',format:'json',formatversion:'2',generator:'search',gsrnamespace:'6',gsrlimit:'8',
@@ -115,10 +115,10 @@ const galleryGifs=['gallery-gojo-wave','gallery-gojo-smirk','gallery-frieren-pat
 async function galleryFallback(env:Env,intent:MediaIntent,actor:string){
   const gallery=await env.DB.prepare(`SELECT id FROM media WHERE origin='gallery' AND status='approved' ORDER BY id LIMIT 48`).all<{id:string}>().catch(()=>({results:[]})) as unknown as {results:{id:string}[]};
   const ids=(gallery?.results??[]).map(r=>r.id);
-  if(!ids.length)return null;
+  if(!ids.length){console.error(JSON.stringify({event:'gallery_empty'}));return null;}
   const own=actor.startsWith('fandom-')?'gallery-'+actor.slice(7):null;
-  // GIF requests stay animated; stills never reuse the requester's own portrait.
-  let pool=intent.kind==='gif'?ids.filter(id=>galleryGifs.includes(id)):ids.filter(id=>id!==own);
+  // Fallback is always an animated reaction GIF — never a portrait still (no pfp reposts).
+  let pool=ids.filter(id=>galleryGifs.includes(id));
   if(!pool.length)pool=ids.filter(id=>id!==own);
   if(!pool.length)pool=ids;
   let h=2166136261; const s=intent.query.toLowerCase()+':'+actor;

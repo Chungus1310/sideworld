@@ -27,8 +27,6 @@ export function paidModels(env:Env){
   const models=(env.PAID_AI_MODEL_ALLOWLIST??'').split(',').map(s=>s.trim()).filter(Boolean);
   return models.every(model=>approvedPaid.has(model))?[...new Set(models)]:[];
 }
-const paidTester=(env:Env,actor:string,role:string)=>
-  role==='admin'||role==='mod'||(env.PAID_AI_TESTER_ACTOR_IDS??'').split(',').map(value=>value.trim()).includes(actor);
 export const privateReady=(env:Env,fixture:boolean)=>fixture||(env.PRIVATE_AI_ENABLED==='true'&&env.PRIVATE_PROVIDER_TERMS_REVIEWED==='true');
 export const inferenceReady=(env:Env,fixture:boolean)=>env.AI_ENABLED==='true' &&
   (fixture || (['free_only','guarded_demo'].includes(env.DEPLOYMENT_MODE??'')&&env.PROVIDER_TERMS_REVIEWED==='true'&&!!env.UNOROUTER_API_KEY&&
@@ -179,10 +177,10 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
   const system=socialPrompt+(input.kind==='dm'?'':timelineStyle)+replyStyle+(world?lifePrompt:'')+combined;
   const prompt=JSON.stringify(input), output=maxTokens(input);
   const tokens=new TextEncoder().encode(system+prompt).byteLength+output;
-  // Combined world ticks carry 1 poster + up to 3 repliers with full recall; DMs carry
-  // up to 20 messages + 12 memories. Cap at 24k bytes so the requested 12-15k of memory
+  // Combined world ticks carry 1 poster + up to 3 trimmed repliers; DMs carry
+  // up to 20 messages + 12 memories. Cap at 32k bytes so the requested 12-15k of memory
   // actually fits alongside system + output (all configured models allow 32k+ context).
-  if(tokens>24_000)throw new InferenceError('context_limit',null);
+  if(tokens>32_000)throw new InferenceError('context_limit',null);
   const paidConfigured=fixtureMode?[]:paidModels(env);
   // Production policy: every consenting user gets replies. Paid is primary for user-triggered
   // threads (react/dm/wave), free-first only for automated world ticks. Budgets (12 react/day,
@@ -269,9 +267,10 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
     const parsed=validateActions(received,input.allowed,world);
     const event=world&&received&&typeof received==='object'?validateLifeEvent((received as Row).lifeEvent):undefined;
     const repeats=event&&input.speakers[0]?.recentLife?.some(prior=>prior.summary.toLowerCase()===event.summary.toLowerCase());
-    if(parsed.structuralError||(world&&!fixtureMode&&(!event||repeats))){
+    const noPost=world&&!parsed.actions.some((a)=>a.type==='post');
+    if(parsed.structuralError||(world&&!fixtureMode&&(!event||repeats||noPost))){
       console.error(JSON.stringify({error:'invalid_model_output',model,job:job.id,kind:input.kind,structuralError:parsed.structuralError,
-        actions:parsed.actions.length,allowed:input.allowed.map(a=>a.kind+':'+a.actorId),event:!!event,repeats:!!repeats}));
+        actions:parsed.actions.length,allowed:input.allowed.map(a=>a.kind+':'+a.actorId),event:!!event,repeats:!!repeats,noPost:!!noPost}));
       throw new InferenceError('invalid_model_output',job.attempt===1?70_000:null);
     }
     await run(env.DB,"UPDATE inference_runs SET status='validated',actual_tokens=?,provider_id=?,latency=? WHERE id=?",usage,providerId,Date.now()-now,runId);
