@@ -97,7 +97,7 @@ export function CharacterList(){
 type Draft={name:string;handle:string;bio:string;world:string;visibility:string;tags:string;avatar:string;creator:string;license:string;sourceUrl:string;voice:string;activity:string;
  definition:Card;format:Format;adult:boolean;rights:boolean;download:boolean;dmEnabled:boolean;publish:boolean;version?:number};
 function fromCharacter(a?:OwnerCharacter,duplicate=false):Draft{
-  return {name:a?.name??'',handle:duplicate?(a?.handle??'').slice(0,18)+'_copy':a?.handle??'',bio:a?.bio??'',world:a?.world??'jjk',
+  return {name:a?.name??'',handle:duplicate?(a?.handle??'').slice(0,18)+'_copy':a?.handle??'',bio:a?.bio??'',world:a?.world??'commons',
     visibility:a?.visibility??'public',tags:a?.tags.join(', ')??'',avatar:a?.avatar??'',creator:a?.creator??'',license:a?.license??'',sourceUrl:a?.source_url??'',
     voice:a?.voice??'',activity:a?.activity??'normal',definition:a?.definition??blankCard(),format:(a?.format as Format)??'manual',
     adult:!!a&&!duplicate,rights:!!a?.rights&&!duplicate,download:!!a?.download&&!duplicate,dmEnabled:!!a?.dm_enabled,publish:false,version:a?.version};

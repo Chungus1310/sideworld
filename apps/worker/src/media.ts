@@ -16,6 +16,16 @@ export function commonsAssetUrl(value:unknown){
   url.hash='';
   return url.href;
 }
+export function giphyAssetUrl(value:unknown){
+  const href=remoteAvatarUrl(value);
+  if(!href)return null;
+  const url=new URL(href);
+  if(url.protocol!=='https:'||!/^(?:media\d*\.giphy\.com|i\.giphy\.com)$/.test(url.hostname))return null;
+  if(!/\.gif(?:$|[?#])/.test(url.pathname))return null;
+  url.search='';
+  url.hash='';
+  return url.href;
+}
 export const mediaProjection=(id:string)=>`(SELECT json_object('id',m.id,'alt',m.alt,'credit',m.credit,'license',m.license,'sourceUrl',m.source_url)
   FROM media m WHERE m.id=${id} AND m.status='approved')`;
 
@@ -37,7 +47,7 @@ mediaRoutes.get('/:id',async c=>{
   if(!item)return fail(404,'not_found','This image is unavailable.');
   if((item.origin==='seed'||item.origin==='gallery')&&/^\/(?:avatars|fandom)\/[a-z0-9_-]+\.(?:png|jpg|webp|gif)$/.test(item.path))
     return c.redirect(item.path);
-  if(!['generated','link','commons'].includes(item.origin))return fail(404,'not_found','This image is unavailable.');
+  if(!['generated','link','commons','giphy'].includes(item.origin))return fail(404,'not_found','This image is unavailable.');
   if(item.owner!==viewer(c)?.id){
     const visible=await one(db,cte+`SELECT 1 FROM posts p JOIN actors a ON a.id=p.author CROSS JOIN v
       WHERE p.media_id=? AND p.status='approved' AND ${postWhere(true)}
@@ -50,8 +60,8 @@ mediaRoutes.get('/:id',async c=>{
       ...ctx(c),mediaId,mediaId,viewer(c)?.actor?.id??null);
     if(!visible)return fail(404,'not_found','This image is unavailable.');
   }
-  if(item.origin==='link'||item.origin==='commons'){
-    const url=item.origin==='commons'?commonsAssetUrl(item.path):remoteAvatarUrl(item.path);
+  if(item.origin==='link'||item.origin==='commons'||item.origin==='giphy'){
+    const url=item.origin==='commons'?commonsAssetUrl(item.path):item.origin==='giphy'?giphyAssetUrl(item.path):remoteAvatarUrl(item.path);
     return url?c.redirect(url):fail(404,'not_found','This image is unavailable.');
   }
   const blob=await one<{bytes:ArrayBuffer|ArrayLike<number>;mime:string}>(db,'SELECT bytes,mime FROM media_blobs WHERE media_id=?',mediaId);

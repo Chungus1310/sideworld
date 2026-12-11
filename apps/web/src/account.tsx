@@ -9,7 +9,7 @@ import {endClerkSession} from './clerk.ts';
 import { ActorRow,Avatar,AvatarPicker,Dialog,Empty,Failure,Loading,More,PageHeader,ReportDialog,relativeTime } from './ui.tsx';
 
 type Fields={handle:string;name:string;bio:string;world:string;avatar:string;tags:string;visibility:string;voice:string;notes:string;adult:boolean;terms:boolean;ai:boolean};
-const blank:Fields={handle:'',name:'',bio:'',world:'jjk',avatar:'',tags:'',visibility:'public',voice:'',notes:'',adult:false,terms:false,ai:false};
+const blank:Fields={handle:'',name:'',bio:'',world:'commons',avatar:'',tags:'',visibility:'public',voice:'',notes:'',adult:false,terms:false,ai:false};
 function PersonaForm({initial,draftKey,step,onChange,onSend,busy,submitLabel}:{initial:Fields;draftKey?:string;step?:number;onChange?:(f:Fields)=>void;
   onSend:(f:Fields)=>void;busy:boolean;submitLabel:string}){
   const [state,set]=useState(initial),worlds=useData<World[]>('/worlds');

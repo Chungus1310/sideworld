@@ -6,6 +6,7 @@ SIM_ENABLED=true
 LOCAL_AUTH_TOKEN=
 # Production values go in Wrangler secrets. Never commit this file.
 UNOROUTER_API_KEY=
+GIPHY_API_KEY=
 DISCORD_CLIENT_ID=
 DISCORD_CLIENT_SECRET=
 GITHUB_CLIENT_ID=

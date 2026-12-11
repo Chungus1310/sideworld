@@ -2,7 +2,7 @@ import { remoteAvatarUrl } from '../../../packages/contracts/src/index.ts';
 import { assess } from '../../../packages/contracts/src/policy.ts';
 import type { MediaIntent } from '../../../packages/sim-core/src/index.ts';
 import { bounded,id,one,rate,sql,type Env } from './base.ts';
-import { commonsAssetUrl,imageGenerationReady,webMediaReady } from './media.ts';
+import { commonsAssetUrl,giphyAssetUrl,imageGenerationReady,webMediaReady } from './media.ts';
 
 const DAY=86_400_000;
 function sourceUrl(value:unknown,host:string){
@@ -16,6 +16,52 @@ type CommonsFile={pageid?:number;title?:string;imageinfo?:{
   url:string;thumburl?:string;descriptionurl:string;mime:string;size:number;width:number;height:number;
   extmetadata?:Record<string,{value?:string}>;
 }[]};
+type GiphyItem={type?:unknown;id?:unknown;title?:unknown;rating?:unknown;is_sticker?:unknown;url?:unknown;username?:unknown;
+  images?:{fixed_height?:{url?:unknown;size?:unknown};original?:{url?:unknown;size?:unknown}}};
+
+async function findGiphy(env:Env,intent:{kind:string;query:string},now:number){
+  const key=env.GIPHY_API_KEY;
+  if(!key)return null;
+  const query=intent.query.toLowerCase();
+  const cacheKey='gif:'+query;
+  const cached=await one<{media_id:string|null}>(env.DB,`SELECT c.media_id FROM media_lookup_cache c LEFT JOIN media m ON m.id=c.media_id
+    WHERE c.key=? AND c.expires_at>? AND (c.media_id IS NULL OR m.status='approved')`,cacheKey,now);
+  if(cached)return cached.media_id;
+  await rate(env.DB,'bot-giphy:global',24,DAY,now);
+  const params=new URLSearchParams({api_key:key,q:intent.query,limit:'8',rating:'pg-13',lang:'en'});
+  const response=await fetch('https://api.giphy.com/v1/gifs/search?'+params,{redirect:'error',signal:AbortSignal.timeout(8000),
+    headers:{Accept:'application/json','User-Agent':'Sideworld/0.1'}});
+  if(!response.ok)throw Error('GIF search unavailable');
+  const data=JSON.parse(await bounded(response,256_000)) as {data?:unknown};
+  const items=(Array.isArray(data.data)?data.data:[]).slice(0,8) as GiphyItem[];
+  const words=[...tokens(intent.query)];
+  for(const item of items){
+    if(item?.type!=='gif'||item?.is_sticker)continue;
+    if(typeof item.rating==='string'&&!['g','pg','pg-13','y'].includes(item.rating.toLowerCase()))continue;
+    const file=item.images?.fixed_height?.url??item.images?.original?.url;
+    const size=Number(item.images?.fixed_height ? (item.images.fixed_height as {size?:unknown}).size : (item.images?.original as {size?:unknown}|undefined)?.size);
+    const path=giphyAssetUrl(file);
+    const page=remoteAvatarUrl(item.url);
+    if(!path||!page||new URL(page).hostname.replace(/^www\./,'')!=='giphy.com')continue;
+    if(Number.isSafeInteger(size)&&size>0&&size>3_000_000)continue;
+    const alt=plain(typeof item.title==='string'&&item.title.trim()?item.title:intent.query,160)||intent.query;
+    if(assess(alt).decision!=='allow')continue;
+    const titleTokens=tokens(alt);
+    const coverage=words.filter(word=>titleTokens.has(word)).length;
+    if(words.length&&!coverage)continue;
+    const asset='giphy-'+String(item.id??'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,60);
+    if(!asset||asset==='giphy-')continue;
+    const credit=plain(typeof item.username==='string'&&item.username.trim()?'@'+item.username.trim():'GIPHY',120);
+    await env.DB.batch([
+      sql(env.DB,`INSERT OR IGNORE INTO media(id,path,origin,status,alt,credit,license,source_url,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?)`,asset,path,'giphy','approved',alt,credit,'GIPHY',page,now),
+      sql(env.DB,`INSERT INTO media_lookup_cache(key,media_id,expires_at) VALUES(?,?,?)
+        ON CONFLICT(key) DO UPDATE SET media_id=excluded.media_id,expires_at=excluded.expires_at`,cacheKey,asset,now+DAY),
+    ]);
+    return asset;
+  }
+  return null;
+}
 
 async function findCommons(env:Env,intent:MediaIntent,now:number){
   const gif=intent.kind==='gif', key=(gif?'gif:':'image:')+intent.query.toLowerCase();
@@ -64,22 +110,45 @@ async function findCommons(env:Env,intent:MediaIntent,now:number){
   return selected?.id??null;
 }
 
+const galleryGifs=['gallery-gojo-wave','gallery-gojo-smirk','gallery-frieren-pat','gallery-frieren-stare'];
+
+async function galleryFallback(env:Env,intent:MediaIntent,actor:string){
+  const gallery=await env.DB.prepare(`SELECT id FROM media WHERE origin='gallery' AND status='approved' ORDER BY id LIMIT 48`).all<{id:string}>().catch(()=>({results:[]})) as unknown as {results:{id:string}[]};
+  const ids=(gallery?.results??[]).map(r=>r.id);
+  if(!ids.length)return null;
+  const own=actor.startsWith('fandom-')?'gallery-'+actor.slice(7):null;
+  // GIF requests stay animated; stills never reuse the requester's own portrait.
+  let pool=intent.kind==='gif'?ids.filter(id=>galleryGifs.includes(id)):ids.filter(id=>id!==own);
+  if(!pool.length)pool=ids.filter(id=>id!==own);
+  if(!pool.length)pool=ids;
+  let h=2166136261; const s=intent.query.toLowerCase()+':'+actor;
+  for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);
+  return pool[(h>>>0)%pool.length];
+}
+
 export async function resolveBotMedia(env:Env,intent:MediaIntent,actor:string,now:number){
   if(!webMediaReady(env))return null;
-  const existing=await findCommons(env,intent,now);
-  if(existing)return existing;
-  if(intent.kind==='custom'&&intent.description&&imageGenerationReady(env))return generateBotImage(env,intent.description,actor,now);
-  // Fallback: Commons has no free anime GIFs — reuse an approved gallery still/GIF so posts never go bare.
-  // Deterministic per query+actor so retries don't flip-flop and cache stays warm.
-  if(intent.kind==='image'||intent.kind==='gif'){
-    const gallery=await env.DB.prepare(`SELECT id FROM media WHERE origin='gallery' AND status='approved' ORDER BY id LIMIT 24`).all<{id:string}>().catch(()=>({results:[]})) as unknown as {results:{id:string}[]};
-    const ids=(gallery?.results??[]).map(r=>r.id);
-    if(ids.length){
-      let h=2166136261; const s=intent.query.toLowerCase()+':'+actor;
-      for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);
-      return ids[(h>>>0)%ids.length];
+  // GIFs: Giphy top result first (covers anime reactions Commons can never have).
+  if(intent.kind==='gif'&&env.GIPHY_API_KEY){
+    try{
+      const gif=await findGiphy(env,intent,now);
+      if(gif)return gif;
+    }catch(error){
+      console.error(JSON.stringify({event:'giphy_unavailable',code:String((error as Error)?.message??error).slice(0,120)}));
     }
   }
+  let still:string|null=null;
+  try{
+    still=await findCommons(env,intent,now);
+  }catch(error){
+    // Commons is unreachable/broken from this runtime — fall through to the gallery
+    // fallback below instead of failing the whole media job. Logged to Workers Logs.
+    console.error(JSON.stringify({event:'commons_unavailable',code:String((error as Error)?.message??error).slice(0,120)}));
+    still=null;
+  }
+  if(still)return still;
+  if(intent.kind==='custom'&&intent.description&&imageGenerationReady(env))return generateBotImage(env,intent.description,actor,now);
+  if(intent.kind==='image'||intent.kind==='gif')return galleryFallback(env,intent,actor);
   return null;
 }
 

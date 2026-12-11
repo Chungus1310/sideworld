@@ -44,7 +44,7 @@ function expect(r,status){assert.equal(r.status,status,JSON.stringify(r.body));r
 
 test('migrations and seed replay: canonical six-post feed, thread, cursor, search and card exports',async t=>{
   const {sqlite,call}=harness(t);
-  assert.equal(migrate(sqlite).length,13);
+  assert.equal(migrate(sqlite).length,14);
   seed(sqlite);
   assert.equal(sql(sqlite,'SELECT count(*) count FROM actors').count,38);
   const first=await call(base+'/feed'), feed=expect(first,200);
@@ -151,6 +151,35 @@ test('bot media jobs attach attributed stills and GIFs, and generate only on a c
   const image=await worker.fetch(new Request(origin+base+'/media/'+custom.id),env);
   assert.equal(image.headers.get('content-type'),'image/jpeg');
   assert.deepEqual(new Uint8Array(await image.arrayBuffer()),jpeg);
+});
+
+test('bot gifs prefer the Giphy top result, gallery GIFs on provider outage',async t=>{
+  const {sqlite,call,env}=harness(t,{GIPHY_API_KEY:'test-giphy-key'});
+  const gif={id:'abc123',type:'gif',title:'Cat Smile GIF',rating:'g',url:'https://giphy.com/gifs/cat-smile-abc123',
+    username:'tester',images:{fixed_height:{url:'https://media0.giphy.com/media/abc123/200.gif',size:'165803'}}};
+  let giphyHits=0,commonsHits=0;
+  const original=globalThis.fetch;
+  globalThis.fetch=async input=>{
+    const url=new URL(input);
+    if(url.hostname==='api.giphy.com'){giphyHits++;return Response.json({data:[gif]});}
+    commonsHits++;
+    throw Error('commons down');
+  };
+  t.after(()=>{globalThis.fetch=original;});
+  const queue=async(post,actor,query,id)=>{
+    sqlite.prepare('UPDATE posts SET media_id=NULL WHERE id=?').run(post);
+    sqlite.prepare(`INSERT INTO jobs(id,kind,actor_id,subject,version,dedupe,status,priority,run_after,created_at,updated_at,payload)
+      VALUES(?,'media',?,?,1,?,'queued',10,?,?,?,?)`).run(id,actor,post,id,Date.now(),Date.now(),Date.now(),JSON.stringify({kind:'gif',query}));
+    await processJob(env,id);
+    assert.equal(sql(sqlite,'SELECT status FROM jobs WHERE id=?',id).status,'succeeded');
+    return expect(await call(base+'/posts/'+post),200).media;
+  };
+  const attached=await queue('scene-gojo','fandom-gojo','cat smile','giphy-hit');
+  assert.ok(attached.id.startsWith('giphy-'));
+  assert.match(attached.alt,/Cat Smile/i);
+  assert.equal(giphyHits,1);assert.equal(commonsHits,0);
+  const fallback=await queue('scene-frieren','fandom-frieren','owl blink','giphy-outage');
+  assert.ok(['gallery-gojo-wave','gallery-gojo-smirk','gallery-frieren-pat','gallery-frieren-stare'].includes(fallback.id));
 });
 
 test('avatar URLs persist on onboarding and profile edits without a server-side request',async t=>{
