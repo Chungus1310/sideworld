@@ -10,7 +10,7 @@
     "logs": {"enabled": true, "invocation_logs": true, "persist": true}
   },
   "assets": {"directory":"./dist","binding":"ASSETS","not_found_handling":"single-page-application","run_worker_first":["/api","/api/*"]},
-  "d1_databases":[{"binding":"DB","database_name":"sideworld","database_id":"0cf95617-063a-4e91-9880-07c417ca7ded","migrations_dir":"migrations"}],
+  "d1_databases":[{"binding":"DB","database_name":"sideworld","database_id":"5d7d5e04-63d4-457c-a16d-12a0d8873fcb","migrations_dir":"migrations"}],
   "ai":{"binding":"IMAGE_AI"},
   "queues":{"producers":[{"binding":"JOBS_QUEUE","queue":"sideworld-jobs"}],"consumers":[{"queue":"sideworld-jobs","max_batch_size":1,"max_batch_timeout":5,"max_retries":3,"max_concurrency":2}]},
   "triggers":{"crons":["* * * * *"]},
