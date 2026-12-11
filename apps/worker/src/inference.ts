@@ -220,7 +220,7 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
       SELECT ?,?,?,?,?,?,'reserved',?,?,?,? WHERE EXISTS(SELECT 1 FROM jobs WHERE id=? AND status='running' AND lease_token=? AND lease_until>?)
       AND (SELECT count(*) FROM inference_runs WHERE day=?)<?
       AND (SELECT coalesce(sum(tokens),0) FROM inference_runs WHERE day=?)+?<=420000
-      AND (SELECT count(*) FROM inference_runs WHERE day=? AND role='director') < CASE WHEN ?='director' THEN 16 ELSE 1000 END
+      AND (SELECT count(*) FROM inference_runs WHERE day=? AND role='director') < CASE WHEN ?='director' THEN 100 ELSE 1000 END
       AND (? IS NULL OR (SELECT count(*) FROM inference_runs WHERE day=? AND owner=?)<10)
       AND (SELECT count(*) FROM inference_runs WHERE status='reserved' AND created_at>?)<2
       AND (? OR NOT EXISTS(SELECT 1 FROM inference_runs WHERE model=? AND day=? AND created_at>?))
