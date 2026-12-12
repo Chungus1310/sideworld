@@ -525,6 +525,12 @@ async function commit(env:Env,job:Row,ctx:NonNullable<Awaited<ReturnType<typeof 
       if(parent.owner)statements.push(sql(db,`INSERT OR IGNORE INTO notifications SELECT ?,u.id,'reply',?,?,?,?,NULL FROM users u
         WHERE u.id=? AND u.status='active' AND coalesce(json_extract(u.preferences,'$.replyNotifications'),1)=1 AND ${found}`,
         id(),a.id,pid,'simulation-reply:'+pid,now,parent.owner,pid));
+      // A react reply that landed on a human post opens the thread to the
+      // room: seed the wave fan-out so 2-4 more characters pile in over the
+      // next minutes (arriving as each finishes), instead of leaving one reply.
+      if(parent.kind==='human'&&job.kind==='react')statements.push(jobInsert(db,{job:id(),kind:'wave',owner:null,actor:null,subject:parent.id,target:parent.actor,
+        version:parent.revision,dedupe:'wave:'+parent.id,priority:20,due:now+(fixture?1000:70_000+stableHash(parent.id)%70_000),now},
+        `EXISTS(SELECT 1 FROM actors au JOIN posts p ON p.author=au.id WHERE au.id=? AND au.kind='human' AND ${found})`,[parent.actor,pid]));
     }else{
       statements.push(jobInsert(db,{job:id(),kind:'wave',owner:null,actor:null,subject:pid,target:a.id,version:1,
         dedupe:'wave:'+pid,priority:20,due:now+(fixture?1000:90_000+stableHash(pid)%100_000),now},found,[pid]));

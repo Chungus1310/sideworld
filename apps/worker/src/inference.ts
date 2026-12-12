@@ -163,20 +163,20 @@ function chooseOutput(message:Row,toolEnabled:boolean){
 // stay for paid and user-triggered calls. Lane attempts live above 100 so
 // they never collide with the job-level attempts of the sequential path.
 async function reserveLane(env:Env,job:Row,model:string,role:string,tokens:number,cost:number,day:number,
-  laneDaily:number,tokenCap:number,attempt:number,now:number,relaxed:boolean):Promise<string|null>{
+  laneDaily:number,tokenCap:number,attempt:number,now:number,relaxed:boolean,dirCap:number):Promise<string|null>{
   const iid=crypto.randomUUID();
   const allowed=await one(env.DB,`INSERT INTO inference_runs(id,job_id,attempt,owner,model,role,status,tokens,day,created_at,cost_micros)
     SELECT ?,?,?,?,?,?,'reserved',?,?,?,? WHERE EXISTS(SELECT 1 FROM jobs WHERE id=? AND status='running' AND lease_token=? AND lease_until>?)
-    AND (SELECT count(*) FROM inference_runs WHERE day=?)<?
-    AND (SELECT coalesce(sum(tokens),0) FROM inference_runs WHERE day=?)+?<=?
-    AND (SELECT count(*) FROM inference_runs WHERE day=? AND role='director') < CASE WHEN ?='director' THEN 100 ELSE 1000 END
+    AND (SELECT count(*) FROM inference_runs WHERE day=? AND role='director')<?
+    AND (SELECT coalesce(sum(tokens),0) FROM inference_runs WHERE day=? AND role='director')+?<=?
+    AND (SELECT count(*) FROM inference_runs WHERE day=? AND role='director') < ?
     AND (? IS NULL OR (SELECT count(*) FROM inference_runs WHERE day=? AND owner=?)<10)
     AND (SELECT count(*) FROM inference_runs WHERE status='reserved' AND created_at>?)<?
     AND (? OR NOT EXISTS(SELECT 1 FROM inference_runs WHERE model=? AND day=? AND created_at>?))
     AND (?=0 OR ((SELECT count(*) FROM inference_runs WHERE day=? AND cost_micros>0)<?
       AND (SELECT coalesce(sum(cost_micros),0) FROM inference_runs WHERE day=? AND cost_micros>0)+?<=?))
     ON CONFLICT(job_id,attempt) DO NOTHING RETURNING id`,iid,job.id,attempt,job.owner,model,role,tokens,day,now,cost,
-    job.id,job.lease_token,now,day,laneDaily,day,tokens,tokenCap,day,role,job.owner,day,job.owner,now-45_000,relaxed?6:2,
+    job.id,job.lease_token,now,day,laneDaily,day,tokens,tokenCap,day,dirCap,job.owner,day,job.owner,now-45_000,relaxed?6:2,
     relaxed?1:0,model,day,now-60_000,
     cost,day,job.kind==='react'?paidDailyLimit:paidBackgroundLimit,day,cost,paidDailyMicros);
   return allowed?.id??null;
@@ -260,8 +260,8 @@ async function runLane(env:Env,job:Row,input:InferenceInput,system:string,prompt
 // anyway). If the whole round fails, race once more. Only then fall back
 // to paid (glm first) sequentially. React/DM paths are untouched.
 async function raceWorld(env:Env,job:Row,input:InferenceInput,system:string,prompt:string,output:number,tokens:number,now:number,
-  race:{orderedFree:string[];orderedPaid:string[];paidAllowlist:string[];day:number;laneDaily:number;tokenCap:number;role:string;failed:Set<string>}){
-  const {orderedFree,orderedPaid,paidAllowlist,day,laneDaily,tokenCap,role,failed}=race;
+  race:{orderedFree:string[];orderedPaid:string[];paidAllowlist:string[];day:number;laneDaily:number;tokenCap:number;dirCap:number;role:string;failed:Set<string>}){
+  const {orderedFree,orderedPaid,paidAllowlist,day,laneDaily,tokenCap,dirCap,role,failed}=race;
   const order=(list:string[])=>[...list.filter(model=>!failed.has(model)),...list.filter(model=>failed.has(model))];
   let lastError:InferenceError|undefined,salvageable=false;
   const note=(failure:unknown)=>{
@@ -279,7 +279,7 @@ async function raceWorld(env:Env,job:Row,input:InferenceInput,system:string,prom
       let group:string|undefined;
       try{group=(await checkOffer(env,model,now)).group;}
       catch(error){note(error);return {cancelled:true,runId:null};}
-      const runId=await reserveLane(env,job,model,role,tokens,0,day,laneDaily,tokenCap,attempt,now,true);
+      const runId=await reserveLane(env,job,model,role,tokens,0,day,laneDaily,tokenCap,attempt,now,true,dirCap);
       if(!runId){note(new InferenceError('budget_or_cooldown',70_000));return {cancelled:true,runId:null};}
       try{
         const won=await runLane(env,job,input,system,prompt,output,tokens,
@@ -307,7 +307,7 @@ async function raceWorld(env:Env,job:Row,input:InferenceInput,system:string,prom
     try{group=(await checkOffer(env,model,now)).group;}
     catch(error){note(error as InferenceError);continue;}
     const cost=Math.ceil((tokens-output+800)*paidMaxInput+output*paidMaxOutput);
-    const runId=await reserveLane(env,job,model,role,tokens,paidAllowlist.includes(model)?cost:0,day,laneDaily,tokenCap,attempt,now,false);
+    const runId=await reserveLane(env,job,model,role,tokens,paidAllowlist.includes(model)?cost:0,day,laneDaily,tokenCap,attempt,now,false,dirCap);
     if(!runId){note(new InferenceError('budget_or_cooldown',70_000));continue;}
     try{
       return await runLane(env,job,input,system,prompt,output,tokens,{model,group,runId,world:true,timeout:true,cooldown:true},now);
@@ -364,11 +364,14 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
   // replies keep the conservative allowance.
   const ticksPerDay=Math.max(1,Math.ceil(86_400_000/POST_INTERVAL));
   const scheduledDaily=ticksPerDay*6, scheduledTokens=scheduledDaily*20_000;
-  const laneDaily=job.kind==='world'?scheduledDaily:(env.DEPLOYMENT_MODE==='guarded_demo'&&job.kind!=='react'?Math.max(1,daily-8):daily);
-  const tokenCap=job.kind==='world'?scheduledTokens:420_000;
+  const userLane=job.kind==='react'||job.kind==='dm'||job.kind==='wave';
+  const laneDaily=job.kind==='world'?scheduledDaily:userLane?300:(env.DEPLOYMENT_MODE==='guarded_demo'&&job.kind!=='react'?Math.max(1,daily-8):daily);
+  const tokenCap=job.kind==='world'?scheduledTokens:userLane?6_000_000:420_000;
+  const laneRoles=job.kind==='world'?['director']:['social_writer','dm_writer'];
+  const dirCap=job.kind==='world'?scheduledDaily:1000;
   const role=input.kind==='dm'?'dm_writer':input.kind==='world'?'director':'social_writer';
   if(isAuto&&!fixtureMode)return raceWorld(env,job,input,system,prompt,output,tokens,now,
-    {orderedFree,orderedPaid,paidAllowlist,day,laneDaily,tokenCap,role,failed});
+    {orderedFree,orderedPaid,paidAllowlist,day,laneDaily,tokenCap,dirCap,role,failed});
   for(const candidate of models){
     try{group=fixtureMode?undefined:(await checkOffer(env,candidate,now)).group;}catch(error){
       const failure=error as InferenceError;
@@ -380,16 +383,16 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
     const iid=crypto.randomUUID();
     const allowed=await one(env.DB,`INSERT INTO inference_runs(id,job_id,attempt,owner,model,role,status,tokens,day,created_at,cost_micros)
       SELECT ?,?,?,?,?,?,'reserved',?,?,?,? WHERE EXISTS(SELECT 1 FROM jobs WHERE id=? AND status='running' AND lease_token=? AND lease_until>?)
-      AND (SELECT count(*) FROM inference_runs WHERE day=?)<?
-      AND (SELECT coalesce(sum(tokens),0) FROM inference_runs WHERE day=?)+?<=?
-      AND (SELECT count(*) FROM inference_runs WHERE day=? AND role='director') < CASE WHEN ?='director' THEN 100 ELSE 1000 END
+      AND (SELECT count(*) FROM inference_runs WHERE day=? AND role IN (${laneRoles.map(() => '?').join(',')}))<?
+      AND (SELECT coalesce(sum(tokens),0) FROM inference_runs WHERE day=? AND role IN (${laneRoles.map(() => '?').join(',')}))+?<=?
+      AND (SELECT count(*) FROM inference_runs WHERE day=? AND role='director') < ?
       AND (? IS NULL OR (SELECT count(*) FROM inference_runs WHERE day=? AND owner=?)<10)
       AND (SELECT count(*) FROM inference_runs WHERE status='reserved' AND created_at>?)<2
       AND (? OR NOT EXISTS(SELECT 1 FROM inference_runs WHERE model=? AND day=? AND created_at>?))
       AND (?=0 OR ((SELECT count(*) FROM inference_runs WHERE day=? AND cost_micros>0)<?
         AND (SELECT coalesce(sum(cost_micros),0) FROM inference_runs WHERE day=? AND cost_micros>0)+?<=?))
       ON CONFLICT(job_id,attempt) DO NOTHING RETURNING id`,iid,job.id,job.attempt,job.owner,candidate,role,tokens,day,now,cost,
-      job.id,job.lease_token,now,day,laneDaily,day,tokens,tokenCap,day,role,job.owner,day,job.owner,now-45_000,Number(fixtureMode),candidate,day,now-60_000,
+      job.id,job.lease_token,now,day,...laneRoles,laneDaily,day,...laneRoles,tokens,tokenCap,day,dirCap,job.owner,day,job.owner,now-45_000,Number(fixtureMode),candidate,day,now-60_000,
       cost,day,job.kind==='react'?paidDailyLimit:paidBackgroundLimit,day,cost,paidDailyMicros);
     if(allowed){model=candidate;runId=iid;break;}
   }

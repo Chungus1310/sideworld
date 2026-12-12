@@ -664,6 +664,29 @@ test('dm jobs coalesce, process and cancel with consent', async t => {
   assert.equal(sqlite.prepare('SELECT status FROM jobs WHERE id=?').get(reactJob.id).status, 'cancelled');
 });
 
+test('user posts pull a react plus a wave fan-out', async t => {
+  const { sqlite, env, call, login } = harness(t);
+  const user = await login('wavefan');
+  const post = expectStatus(await call(base + '/posts', { method: 'POST', user, key: 'wave-post-123456', data: { body: 'hey everyone, rough day', media: 'gif-naruto' } }), 201);
+  const react = sqlite.prepare("SELECT id FROM jobs WHERE kind='react' AND status='queued'").get();
+  assert.ok(react, 'react job queued');
+  sqlite.prepare('UPDATE jobs SET run_after=? WHERE id=?').run(Date.now() - 1000, react.id);
+  await processJob(env, react.id, Date.now());
+  assert.equal(sqlite.prepare("SELECT status FROM jobs WHERE id=?").get(react.id).status, 'succeeded');
+  const seeder = sqlite.prepare("SELECT id FROM jobs WHERE kind='wave' AND actor_id IS NULL AND status='queued'").get();
+  assert.ok(seeder, 'wave seeder created after react landed');
+  sqlite.prepare('UPDATE jobs SET run_after=? WHERE id=?').run(Date.now() - 1000, seeder.id);
+  await processJob(env, seeder.id, Date.now() + 2000);
+  const waves = sqlite.prepare("SELECT id FROM jobs WHERE kind='wave' AND actor_id IS NOT NULL AND status='queued'").all();
+  assert.ok(waves.length >= 1, 'wave speaker jobs created, got ' + waves.length);
+  for (const wave of waves) {
+    sqlite.prepare('UPDATE jobs SET run_after=? WHERE id=?').run(Date.now() - 1000, wave.id);
+    await processJob(env, wave.id, Date.now() + 3000);
+  }
+  const replies = sqlite.prepare("SELECT count(*) n FROM posts WHERE parent=? AND status='approved'").get(post.id).n;
+  assert.ok(replies >= 2, 'react + at least one wave reply, got ' + replies);
+});
+
 test('the scheduler ticks once per slot and fixture worlds post with replies', async t => {
   const { sqlite, env, call } = harness(t);
   await planTick(env, Date.now());
