@@ -105,7 +105,11 @@ mediaRoutes.get('/:id',async c=>{
   if(item.origin==='seed'&&/^\/(?:avatars|scenes)\/[a-z0-9_-]+\.(?:png|jpg|webp|gif|svg)$/.test(item.path))
     return c.redirect(item.path);
   if(!['generated','link','commons','giphy'].includes(item.origin))return fail(404,'not_found','This image is unavailable.');
-  if(item.owner!==viewer(c)?.id){
+  // Public profile pictures are visible to everyone by design: every public
+  // post renders its author's avatar, so gating the file behind attachment
+  // visibility just 404s the whole cast gallery.
+  const isAvatar=await one(db,'SELECT 1 FROM actors WHERE avatar=?',mediaId);
+  if(!isAvatar&&item.owner!==viewer(c)?.id){
     const visible=await one(db,cte+`SELECT 1 FROM posts p JOIN actors a ON a.id=p.author CROSS JOIN v
       WHERE p.media_id=? AND p.status='approved' AND ${postWhere(true)}
       UNION ALL SELECT 1 FROM messages m JOIN conversations x ON x.id=m.conversation_id

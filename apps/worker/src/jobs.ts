@@ -149,13 +149,18 @@ async function queueWave(env:Env,job:Row,now:number){
     LEFT JOIN actor_relationships ar ON ar.actor_id=speaker.id AND ar.target=a.id
     WHERE speaker.id<>a.id AND ${botEligible('speaker','k')} AND ${replyAccess}
     AND (r.last_reply_at IS NULL OR r.last_reply_at<?)
-    AND (speaker.world=? OR ar.familiarity>0
-      OR EXISTS(SELECT 1 FROM follows f WHERE f.follower=speaker.id AND f.followee=a.id))
+    -- Who may answer: friends from anywhere, up to 2 voices from the thread's
+    -- own world (so one franchise can't fill the reply section), and — on the
+    -- second wave only — any cross-world guest, so threads always get variety.
+    AND (ar.familiarity>0
+      OR EXISTS(SELECT 1 FROM follows f WHERE f.follower=speaker.id AND f.followee=a.id)
+      OR (speaker.world=? AND (SELECT count(*) FROM posts prior JOIN actors pa ON pa.id=prior.author WHERE prior.parent=? AND pa.world=? AND prior.status='approved')<2)
+      OR (?=1 AND speaker.world<>?))
     AND NOT EXISTS(SELECT 1 FROM posts prior WHERE prior.parent=p.id AND prior.author=speaker.id AND prior.status='approved')
     AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.kind='wave' AND j.subject=p.id AND j.version=p.revision AND j.actor_id=speaker.id)
     ORDER BY (speaker.world=?) DESC,(EXISTS(SELECT 1 FROM follows f WHERE f.follower=speaker.id AND f.followee=a.id)) DESC,
       coalesce(ar.familiarity,0) DESC,(r.last_reply_at IS NULL) DESC,r.last_reply_at,speaker.id LIMIT ?`,
-    target.id,now-8*60_000,target.world,target.world,second?1+stableHash(target.id)%2:2);
+    target.id,now-8*60_000,target.world,target.id,target.world,second?1:0,target.world,target.world,second?1+stableHash(target.id)%2:2);
   const statements=speakers.map(s=>jobInsert(db,{job:id(),kind:'wave',owner:null,actor:s.id,subject:target.id,target:target.actor,
     version:target.revision,dedupe:'reply:'+target.id+':'+target.revision+':'+s.id,priority:job.priority,due:now,now,payload:second?'second':'first'},
     leased,[job.id,job.lease_token,now]));

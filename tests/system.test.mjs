@@ -685,6 +685,19 @@ test('user posts pull a react plus a wave fan-out', async t => {
   }
   const replies = sqlite.prepare("SELECT count(*) n FROM posts WHERE parent=? AND status='approved'").get(post.id).n;
   assert.ok(replies >= 2, 'react + at least one wave reply, got ' + replies);
+  // Second seeder brings cross-world guests: the thread must not be one franchise.
+  const second = sqlite.prepare("SELECT id FROM jobs WHERE kind='wave' AND actor_id IS NULL AND status='queued'").get();
+  if (second) {
+    sqlite.prepare('UPDATE jobs SET run_after=? WHERE id=?').run(Date.now() - 1000, second.id);
+    await processJob(env, second.id, Date.now() + 12000);
+    const waves2 = sqlite.prepare("SELECT id FROM jobs WHERE kind='wave' AND actor_id IS NOT NULL AND status='queued'").all();
+    for (const wave of waves2) {
+      sqlite.prepare('UPDATE jobs SET run_after=? WHERE id=?').run(Date.now() - 1000, wave.id);
+      await processJob(env, wave.id, Date.now() + 13000);
+    }
+  }
+  const worlds = sqlite.prepare("SELECT DISTINCT a.world w FROM posts p JOIN actors a ON a.id=p.author WHERE p.parent=? AND p.status='approved'").all(post.id);
+  assert.ok(worlds.length >= 2, 'replies span worlds, got ' + JSON.stringify(worlds));
 });
 
 test('the scheduler ticks once per slot and fixture worlds post with replies', async t => {
