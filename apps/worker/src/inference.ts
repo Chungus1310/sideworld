@@ -348,9 +348,11 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
     return 0;
   });
   // world auto (3/hour combined post+replies): free nemotron->gemini first, then paid glm->deepseek fallback.
-  // react/dm/wave-user: paid glm->deepseek first, then free fallback.
+  // Production policy: user-triggered threads (react/dm/wave) are paid-only —
+  // free models are too slow and dumb for live replies, so they never touch
+  // this path, not even as fallback. Automated world ticks race free first.
   const isAuto=input.kind==='world';
-  const candidates=fixtureMode?[fixtureModel]:(isAuto?[...orderedFree,...orderedPaid]:[...orderedPaid,...orderedFree]);
+  const candidates=fixtureMode?[fixtureModel]:(isAuto?[...orderedFree,...orderedPaid]:[...orderedPaid]);
   if(!candidates.length)throw new InferenceError('ai_unavailable',null);
   const failed=job.attempt>1&&!fixtureMode
     ?new Set((await all(env.DB,"SELECT model FROM inference_runs WHERE job_id=? AND status='failed' LIMIT 4",job.id)).map(r=>r.model))
