@@ -146,10 +146,10 @@ test('fresh seed is adult fandom RP with attributed visual posts and real thread
   const cast = sqlite.prepare("SELECT count(*) n FROM actors WHERE id LIKE 'cast-%'").get().n;
   const posts = sqlite.prepare('SELECT count(*) n FROM posts').get().n;
   const media = sqlite.prepare("SELECT count(*) n FROM media WHERE origin='giphy'").get().n;
-  assert.equal(cast, 32);
-  // 32 starter posts + 62 tone posts + 64 starter replies + 124 tone replies + 8 ambient = 290.
-  assert.equal(posts, 290);
-  assert.equal(media, 94);
+  assert.equal(cast, 42);
+  // 42 starter posts + 82 tone posts + 84 starter replies + 164 tone replies + 8 ambient = 380.
+  assert.equal(posts, 380);
+  assert.equal(media, 166);
   assert.equal(sqlite.prepare("SELECT count(*) n FROM actors WHERE id LIKE 'fandom-%' OR id LIKE 'seed-%'").get().n, 0);
   assert.equal(sqlite.prepare("SELECT count(*) n FROM posts WHERE parent IS NULL AND status='approved' AND media_id IS NULL").get().n, 0);
   const feed = expectStatus(await call(base + '/feed'), 200);

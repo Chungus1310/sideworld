@@ -10,7 +10,7 @@ export function CastGallery({world=''}:{world?:string}){
   return <div className="cast-grid cast-grid--dynamic">{cards.map(actor=><Link key={actor.id} className="cast-card" to={'/u/'+actor.handle}>
     {actor.avatar&&<img className="cast-art" src={actor.avatar.startsWith('https://')?actor.avatar:'/api/v1/media/'+encodeURIComponent(actor.avatar)} alt="" loading="lazy"/>}
     <span className="cast-detail"><small>{worlds.data?.find(w=>w.id===actor.world)?.title??actor.world}</small><strong>{actor.name}</strong>
-      <span className="cast-tag">{actor.tags?.[0]??'Adult fan RP'}</span></span>
+      <span className="cast-tag">{actor.tags?.[0]??'Fan character'}</span></span>
     <span className="cast-arrow" aria-hidden="true"><ArrowUpRight size={17}/></span>
   </Link>)}</div>;
 }

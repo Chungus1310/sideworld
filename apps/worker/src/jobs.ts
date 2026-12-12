@@ -323,8 +323,10 @@ function settleWorld(db:Database,now:number,tick:string|null=null,actor:string|n
     AND EXISTS(SELECT 1 FROM jobs j WHERE j.subject=l.tick_id AND j.kind='world' AND j.status IN ${settlement})`;
   const eligible=`EXISTS(SELECT 1 FROM actors a JOIN character_cards k ON k.actor_id=a.id WHERE a.id=l.actor_id AND ${botEligible('a','k')})`;
   return [
-    sql(db,`UPDATE actor_runtime AS r SET (goal,location)=(
-      SELECT l.next_goal,l.location FROM actor_life_events l WHERE l.actor_id=r.actor_id AND l.fictional_at=r.fictional_at AND l.status='pending')
+    sql(db,`UPDATE actor_runtime AS r SET goal=COALESCE((SELECT l.next_goal FROM actor_life_events l
+      WHERE l.actor_id=r.actor_id AND l.fictional_at=r.fictional_at AND l.status='pending'),goal),
+      location=COALESCE((SELECT l.location FROM actor_life_events l
+      WHERE l.actor_id=r.actor_id AND l.fictional_at=r.fictional_at AND l.status='pending'),location)
       WHERE r.actor_id IN (SELECT l.actor_id FROM actor_life_events l WHERE ${matching} AND ${eligible} LIMIT 24)`,tick,tick,actor,actor),
     sql(db,`UPDATE actor_life_events AS l SET status=CASE WHEN ${eligible} THEN 'recorded' ELSE 'discarded' END
       WHERE l.id IN (SELECT l.id FROM actor_life_events l WHERE ${matching} LIMIT 24)`,tick,tick,actor,actor),

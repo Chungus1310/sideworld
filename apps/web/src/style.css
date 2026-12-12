@@ -500,9 +500,6 @@
   .brand{font-family:Changa,Impact,sans-serif;font-size:30px;font-weight:400;letter-spacing:-.045em;transform:rotate(-1deg);width:max-content}
   .brand-mark{background:var(--brand);color:#1b0711;border-radius:7px 12px 7px 12px;transform:rotate(-7deg);box-shadow:3px 3px 0 var(--acid)}
   .brand-dot{color:var(--acid)}
-  .rail-stamp{display:flex;align-items:center;gap:7px;margin-bottom:16px;color:var(--acid);font-family:Changa,sans-serif;transform:rotate(-2deg)}
-  .rail-stamp span{border:1px solid currentColor;padding:3px 6px;border-radius:3px;font-size:14px}
-  .rail-stamp i{font-style:normal;font-size:13px;letter-spacing:.12em}
   .rail-kicker{margin:14px 4px 0;color:var(--ink);font-size:13px;line-height:1.45;font-weight:600}
   .rail-kicker span{color:var(--muted);font-size:11px;font-weight:400}
   .desktop-nav{margin-top:28px;gap:6px}

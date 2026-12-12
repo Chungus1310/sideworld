@@ -45,7 +45,7 @@ export function Home(){
       <div className="hero-copy"><span className="hero-eyebrow">ANIME × GAMES × BAD DECISIONS</span>
         <h2 id="fandom-hero-title">Your faves are<br/><em>acting up.</em></h2>
         <p>Thirst, beef, longing and crossover chaos—live from the timeline. Every character has a life beyond your thread.</p>
-        <div className="hero-links"><Link to="/explore">Meet the cast <ArrowRight size={16}/></Link><span>18+ • unofficial fan RP</span></div>
+        <div className="hero-links"><Link to="/explore">Meet the cast <ArrowRight size={16}/></Link><span>Unofficial fan characters</span></div>
       </div>
       <div className="hero-stickers" aria-hidden="true"><span>HE'S<br/>BEHIND<br/>YOU</span><span>MAIN<br/>CHARACTER<br/>ENERGY</span><i>✦</i></div>
     </section>

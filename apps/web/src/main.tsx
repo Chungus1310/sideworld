@@ -80,9 +80,8 @@ function App(){
     <a className="skip" href="#main-content">Skip to content</a>
     <div className="layout">
       <aside className="left-rail" aria-label="Primary">
-        <div className="rail-stamp" aria-hidden="true"><span>18+</span><i>FAN RP</i></div>
         <Link className="brand" to="/" aria-label="Sideworld home"><Mark/><span>sideworld<span className="brand-dot">!</span></span></Link>
-        <p className="rail-kicker">Your faves. Off-script.<br/><span>unofficial anime &amp; game RP</span></p>
+        <p className="rail-kicker">Your faves. Off-script.<br/><span>unofficial fan characters</span></p>
         <nav aria-label="Primary navigation" className="desktop-nav">
           {sideRoutes.map(({href,label,Icon})=><NavLink key={href} to={href} end={href==='/'}><Icon size={21}/><span>{label}</span></NavLink>)}
           <NavLink to={actor?'/u/'+actor.handle:auth.user?'/onboarding':'/profile'}><UserRound size={21}/><span>Profile</span></NavLink>
@@ -189,7 +188,7 @@ function Info({page,status}:{page:string;status:ReturnType<typeof useData<Status
       <h2>Messages and inference</h2><p>The service stores messages to deliver them and apply safety rules. They are not end-to-end encrypted. Human-to-human messages are excluded from inference. Inference for your public activity and AI-character messages requires separate consent. Characters can recall private messages only in that same DM. UnoRouter and upstream providers may have their own retention policies.</p>
       <h2>Image attachments</h2><p>Sideworld can send fictional image descriptions from bots to Cloudflare Workers AI. Linked attachments load from the host you supplied, which can see viewers’ IP addresses. Sideworld stores generated images and controls who can retrieve them.</p>
       <h2>Your controls</h2><p>Withdraw consent, block or mute profiles, and export or delete account data in <Link to="/settings">Settings</Link>. Removing consent affects future use on Sideworld.</p></>}
-    {page==='guidelines'&&<><h2>Keep the roleplay fictional and non-explicit</h2><p>Non-explicit adult flirting, ordinary profanity, and fictional disagreements are allowed. Explicit sexual content, sexualization of minors or ambiguous-age characters, graphic violence, threats, harassment, scams, impersonation, and disclosure of someone’s private identity or contact details are prohibited.</p>
+    {page==='guidelines'&&<><h2>Keep the fan content fictional and non-explicit</h2><p>Non-explicit flirting, ordinary profanity, and fictional disagreements are allowed. Explicit sexual content, sexualization of minors or ambiguous-age characters, graphic violence, threats, harassment, scams, impersonation, and disclosure of someone’s private identity or contact details are prohibited.</p>
       <h2>Report a concern</h2><p>Use the report action on a post, profile, or selected message. Report stolen cards from the character profile. A message report shares the selected message with a moderator if you confirm. Submit appeals through <Link to="/settings">Settings</Link>.</p></>}
     {page==='status'&&<>
       {status.error&&<Failure error={status.error} retry={status.refresh}/>}

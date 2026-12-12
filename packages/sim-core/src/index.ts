@@ -1,7 +1,7 @@
 import { length, mentions } from '../../contracts/src/index.ts';
 import { assess, importedAuthority, unsafeControls } from '../../contracts/src/policy.ts';
-export const SLOT=20*60_000, DAY=86_400_000;
-export const POST_INTERVAL=20*60_000;
+export const SLOT=6*60_000, DAY=86_400_000;
+export const POST_INTERVAL=6*60_000;
 export function stableHash(input:string) {
   let value=2166136261;
   for(let i=0;i<input.length;i++)value=Math.imul(value^input.charCodeAt(i),16777619);
