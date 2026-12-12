@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Film,ImagePlus,Link2,Search,Smile,X } from 'lucide-react';
 import type { Attachment } from '../../../packages/contracts/src/index.ts';
-import { mutate,request,useData } from './api.ts';
+import { endpoint,mutate,request,useData } from './api.ts';
 import { useApp } from './context.tsx';
 
 const mediaUrl=(item:Attachment)=>'/api/v1/media/'+encodeURIComponent(item.id);
@@ -34,7 +34,7 @@ export function MediaTools({value,onChange,onInsert,onBusyChange,locked=false}:{
     if(q.length<2||searching||locked)return;
     setSearching(true);setError('');
     try{
-      const page=await request<{gifId:string;title:string;preview:string;page:string}[]>('/media/giphy/search?q='+encodeURIComponent(q));
+      const page=await request<{gifId:string;title:string;preview:string;page:string}[]>(endpoint+'/media/giphy/search?q='+encodeURIComponent(q));
       setLive(page.data);
     }catch(e){setError((e as Error).message);}finally{setSearching(false);}
   };
