@@ -1,4 +1,4 @@
-import { dmGifQueries,lifeLimits,stableHash,validateActions,validateLifeEvents,validateWorldEvent,type Permission } from '../../../packages/sim-core/src/index.ts';
+import { dmGifQueries,lifeLimits,stableHash,validateActions,validateLifeEvents,validateWorldEvent,type Action,type Permission } from '../../../packages/sim-core/src/index.ts';
 import { all,bounded,one,run,sql, type Env,type Row } from './base.ts';
 import { cappedRoute,paidMaxInput,paidMaxOutput,unoOrigin as BASE } from './unorouter.ts';
 export const fixtureModel='sideworld-fixture';
@@ -12,10 +12,11 @@ export function freeModels(env:Env){
   return [...new Set(models)].slice(0,4);
 }
 const approvedPaid=new Set(['glm-5.3-flash','deepseek-v4.1-flash-1017']);
-const nativeJsonModels=new Set(['glm-5.3-flash','deepseek-v4.1-flash-1017','glm-5.3-flash:free','deepseek-v4.1-flash-1017:free','nemotron-3-ultra-550b-a55b:free','gemini-3-flash:free']);
-// Preferred orders: automated posts free-first (nemotron->gemini), user replies/DMs paid-first (glm->deepseek).
+const nativeJsonModels=new Set(['glm-5.3-flash','deepseek-v4.1-flash-1017','glm-5.3-flash:free','deepseek-v4.1-flash-1017:free','nemotron-3-ultra-550b-a55b:free','gemini-3-flash:free','gemma-4-26b:free','nemotron-sea-lion-v4.8-120b-a12b:free']);
+// Preferred orders: automated posts race all four free lanes together; user
+// replies/DMs stay paid-first (glm->deepseek) with free fallback.
 const paidPreference=['glm-5.3-flash','deepseek-v4.1-flash-1017'];
-const freePreference=['nemotron-3-ultra-550b-a55b:free','gemini-3-flash:free'];
+const freePreference=['nemotron-3-ultra-550b-a55b:free','gemini-3-flash:free','gemma-4-26b:free','nemotron-sea-lion-v4.8-120b-a12b:free'];
 export const primaryModel='glm-5.3-flash';
 export const fallbackModel='deepseek-v4.1-flash-1017';
 export const autoPrimaryModel='nemotron-3-ultra-550b-a55b:free';
@@ -157,6 +158,151 @@ function chooseOutput(message:Row,toolEnabled:boolean){
   }
   return typeof message.content==='string'?decode(message.content):null;
 }
+// Budget reservation for one model call. Relaxed (free race lanes): no
+// per-model 60s guard and room for 4 parallel reservations; the strict guards
+// stay for paid and user-triggered calls. Lane attempts live above 100 so
+// they never collide with the job-level attempts of the sequential path.
+async function reserveLane(env:Env,job:Row,model:string,role:string,tokens:number,cost:number,day:number,
+  laneDaily:number,attempt:number,now:number,relaxed:boolean):Promise<string|null>{
+  const iid=crypto.randomUUID();
+  const allowed=await one(env.DB,`INSERT INTO inference_runs(id,job_id,attempt,owner,model,role,status,tokens,day,created_at,cost_micros)
+    SELECT ?,?,?,?,?,?,'reserved',?,?,?,? WHERE EXISTS(SELECT 1 FROM jobs WHERE id=? AND status='running' AND lease_token=? AND lease_until>?)
+    AND (SELECT count(*) FROM inference_runs WHERE day=?)<?
+    AND (SELECT coalesce(sum(tokens),0) FROM inference_runs WHERE day=?)+?<=420000
+    AND (SELECT count(*) FROM inference_runs WHERE day=? AND role='director') < CASE WHEN ?='director' THEN 100 ELSE 1000 END
+    AND (? IS NULL OR (SELECT count(*) FROM inference_runs WHERE day=? AND owner=?)<10)
+    AND (SELECT count(*) FROM inference_runs WHERE status='reserved' AND created_at>?)<?
+    AND (? OR NOT EXISTS(SELECT 1 FROM inference_runs WHERE model=? AND day=? AND created_at>?))
+    AND (?=0 OR ((SELECT count(*) FROM inference_runs WHERE day=? AND cost_micros>0)<?
+      AND (SELECT coalesce(sum(cost_micros),0) FROM inference_runs WHERE day=? AND cost_micros>0)+?<=?))
+    ON CONFLICT(job_id,attempt) DO NOTHING RETURNING id`,iid,job.id,attempt,job.owner,model,role,tokens,day,now,cost,
+    job.id,job.lease_token,now,day,laneDaily,day,tokens,day,role,job.owner,day,job.owner,now-45_000,relaxed?6:2,
+    relaxed?1:0,model,day,now-60_000,
+    cost,day,job.kind==='react'?paidDailyLimit:paidBackgroundLimit,day,cost,paidDailyMicros);
+  return allowed?.id??null;
+}
+
+// One live model call: fetch, validate, settle the run row. Shared by the free
+// race lanes and the paid fallback. Free lanes run without fetch timeouts and
+// without model-health cooldown writes: at one tick per 6 minutes a failure is
+// a provider issue, and the next tick retries fresh anyway. Server-asked 429
+// backoffs are still honored everywhere.
+async function runLane(env:Env,job:Row,input:InferenceInput,system:string,prompt:string,output:number,tokens:number,
+  lane:{model:string;group?:string;runId:string;world:boolean;timeout:boolean;cooldown:boolean},now:number){
+  const {model,group,runId,world,timeout,cooldown}=lane;
+  try{
+    const toolEnabled=job.error!=='invalid_model_output'&&env.AI_TOOL_MODELS?.split(',').map(value=>value.trim()).includes(model)===true;
+    const promptMessages=[{role:'system',content:system},{role:'user',content:prompt}];
+    if(job.error==='invalid_model_output')promptMessages[0].content+=' The previous response failed structural validation. Use the exact allowed type, actorId and target fields. Return an empty actions array if necessary.';
+    if(job.error==='missing_post')promptMessages[0].content+=' The previous response omitted the required post action. This time the FIRST action must be the post (type "post" by the allowed poster) with its mediaIntent, followed by the replies.';
+    const wire={model,messages:promptMessages,max_tokens:output,stream:false,
+      ...(toolEnabled?{tools:[actionTool(input)]}:nativeJsonModels.has(model)?{response_format:{type:'json_object'}}:{}),
+      ...(model==='glm-5.3-flash'||model==='glm-5.3-flash:free'||model==='deepseek-v4.1-flash-1017'||model==='deepseek-v4.1-flash-1017:free'?{reasoning_effort:'high'}:{}),
+    };
+    const res=await fetch(BASE+'/v1/chat/completions',{method:'POST',redirect:'error',...(timeout?{signal:AbortSignal.timeout(90_000)}:{}),
+      headers:{Authorization:'Bearer '+env.UNOROUTER_API_KEY,'Content-Type':'application/json',Accept:'application/json',...(group?{'X-Group':group}:{})},
+      body:JSON.stringify(wire)});
+    if(!res.ok){
+      if(res.status===429)throw new InferenceError('provider_429',retryDelay(res.headers.get('Retry-After'),now));
+      if([400,401,402,403,404].includes(res.status))throw new InferenceError('provider_'+res.status,null);
+      throw new InferenceError('provider_unavailable',120_000);
+    }
+    if(!res.headers.get('content-type')?.includes('json'))throw new InferenceError('invalid_model_output',70_000);
+    const wireResponse=JSON.parse(await bounded(res,96_000));
+    const choice=wireResponse.choices?.[0], message=choice?.message;
+    if(message?.refusal||choice?.finish_reason==='content_filter')throw new InferenceError('provider_refused',null);
+    if(!message||message.role!=='assistant'||choice.finish_reason==='length')
+      throw new InferenceError('invalid_model_output',70_000);
+    const received=chooseOutput(message,toolEnabled);
+    const count=wireResponse.usage?.total_tokens;
+    const usage=Number.isSafeInteger(count)&&count>=0?count:null;
+    const providerId=typeof wireResponse.id==='string'&&/^[\w:-]{1,160}$/.test(wireResponse.id)?wireResponse.id:null;
+    const parsed=validateActions(received,input.allowed,world);
+    const batch=world&&received&&typeof received==='object'?received as Row:null;
+    const worldEvent=world&&batch?validateWorldEvent(batch.worldEvent):undefined;
+    const lifeEvents=world&&batch?validateLifeEvents(batch.lifeEvents,input.allowed.map(a=>a.actorId)):undefined;
+    const event=worldEvent&&lifeEvents?{worldEvent,lifeEvents}:undefined;
+    const repeats=event?.worldEvent&&input.speakers[0]?.recentLife?.some(prior=>prior.summary.toLowerCase()===event.worldEvent!.summary.toLowerCase());
+    const noPost=world&&!parsed.actions.some((a)=>a.type==='post');
+    if(parsed.structuralError||(world&&(!event||repeats||noPost))){
+      const salvageable=world&&event&&!repeats&&noPost&&job.error!=='missing_post';
+      console.error(JSON.stringify({error:'invalid_model_output',model,job:job.id,kind:input.kind,structuralError:parsed.structuralError,
+        actions:parsed.actions.length,allowed:input.allowed.map(a=>a.kind+':'+a.actorId),event:!!event,repeats:!!repeats,noPost:!!noPost,salvage:!!salvageable,
+        drops:(parsed.drops??[]).slice(0,8),
+        raw:JSON.stringify(String(typeof received==='string'?received:JSON.stringify(received)).slice(0,600))}));
+      if(salvageable)throw new InferenceError('missing_post',45_000);
+      throw new InferenceError('invalid_model_output',job.attempt===1?70_000:null);
+    }
+    await run(env.DB,"UPDATE inference_runs SET status='validated',actual_tokens=?,provider_id=?,latency=? WHERE id=?",usage,providerId,Date.now()-now,runId);
+    return {actions:parsed.actions as Action[],event,runId};
+  }catch(error){
+    const e=error instanceof InferenceError?error:new InferenceError(error instanceof Error&&error.name==='TimeoutError'?'provider_timeout':'provider_unavailable',120_000);
+    await run(env.DB,"UPDATE inference_runs SET status='failed',error=?,latency=? WHERE id=?",e.code,Date.now()-now,runId);
+    // Server-asked 429 backoffs are honored on every lane; other free-lane
+    // failures write no cooldown (the next tick retries fresh anyway).
+    if((cooldown||e.code==='provider_429')&&e.code!=='provider_refused'&&e.code!=='invalid_model_output'&&(e.code==='provider_429'||e.code==='provider_unavailable'||e.code==='provider_timeout'||e.delay===null))await run(env.DB,
+      'UPDATE model_health SET cooldown_until=?,enabled=?,error=? WHERE model=?',
+      e.code==='provider_timeout'?Date.now()+8*60_000:now+(e.delay??maxModelAge),Number(e.delay!==null),e.code,model);
+    throw e;
+  }
+}
+
+// World-tick strategy: race every free model in parallel and commit the first
+// valid reply. If the whole round fails, race once more. Only then fall back
+// to paid (glm first) sequentially. React/DM paths are untouched.
+async function raceWorld(env:Env,job:Row,input:InferenceInput,system:string,prompt:string,output:number,tokens:number,now:number,
+  race:{orderedFree:string[];orderedPaid:string[];paidAllowlist:string[];day:number;laneDaily:number;role:string;failed:Set<string>}){
+  const {orderedFree,orderedPaid,paidAllowlist,day,laneDaily,role,failed}=race;
+  const order=(list:string[])=>[...list.filter(model=>!failed.has(model)),...list.filter(model=>failed.has(model))];
+  let lastError:InferenceError|undefined,salvageable=false;
+  const note=(failure:unknown)=>{
+    const err=failure instanceof InferenceError?failure:new InferenceError('provider_unavailable',120_000);
+    if(!lastError||(err.delay??Infinity)<(lastError.delay??Infinity))lastError=err;
+  };
+  for(const round of [1,2]){
+    const lanes=order(orderedFree);
+    if(!lanes.length)break;
+    let seq=0;
+    const settled=await Promise.allSettled(lanes.map(async (model,lane)=>{
+      const attempt=job.attempt*100+round*10+lane;
+      let group:string|undefined;
+      try{group=(await checkOffer(env,model,now)).group;}
+      catch(error){note(error as InferenceError);throw error;}
+      const runId=await reserveLane(env,job,model,role,tokens,0,day,laneDaily,attempt,now,true);
+      if(!runId){note(new InferenceError('budget_or_cooldown',70_000));throw new InferenceError('budget_or_cooldown',70_000);}
+      try{
+        const won=await runLane(env,job,input,system,prompt,output,tokens,{model,group,runId,world:true,timeout:false,cooldown:false},now);
+        return {...won,seq:seq++};
+      }catch(error){
+        if(error instanceof InferenceError&&error.code==='missing_post')salvageable=true;
+        throw error;
+      }
+    }));
+    const wins=settled.flatMap(entry=>entry.status==='fulfilled'?[entry.value]:[]).sort((a,b)=>a.seq-b.seq);
+    for(const entry of settled)if(entry.status==='rejected')note(entry.reason);
+    const late=wins.slice(1).map(win=>win.runId);
+    if(late.length)await run(env.DB,`UPDATE inference_runs SET status='cancelled' WHERE id IN (${late.map(()=>'?').join(',')})`,...late);
+    if(wins.length)return {actions:wins[0].actions,event:wins[0].event,runId:wins[0].runId};
+  }
+  if(salvageable)throw new InferenceError('missing_post',45_000);
+  for(const model of order(orderedPaid)){
+    const attempt=job.attempt;
+    let group:string|undefined;
+    try{group=(await checkOffer(env,model,now)).group;}
+    catch(error){note(error as InferenceError);continue;}
+    const cost=Math.ceil((tokens-output+800)*paidMaxInput+output*paidMaxOutput);
+    const runId=await reserveLane(env,job,model,role,tokens,paidAllowlist.includes(model)?cost:0,day,laneDaily,attempt,now,false);
+    if(!runId){note(new InferenceError('budget_or_cooldown',70_000));continue;}
+    try{
+      return await runLane(env,job,input,system,prompt,output,tokens,{model,group,runId,world:true,timeout:true,cooldown:true},now);
+    }catch(error){note(error as InferenceError);continue;}
+  }
+  // Every lane and every paid model failed: surface the most actionable error
+  // (shortest backoff wins, same rule as the sequential path), not a generic
+  // budget error — the budget guards already report through lastError.
+  throw lastError??new InferenceError('budget_or_cooldown',70_000);
+}
+
 export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:boolean,now:number){
   if(!inferenceReady(env,fixtureMode))throw new InferenceError('ai_unavailable',120_000);
   if(input.kind==='dm'&&!privateReady(env,fixtureMode))throw new InferenceError('private_provider_unavailable',null);
@@ -165,7 +311,7 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
     ' In a reply, text is the specific post you are answering. Ancestors are its earlier context in chronological order. Use them to resolve what the writer means. Answer a direct question plainly in character. Ground every reply in a particular detail or claim from this exchange, with no invented offscreen facts about other people.':'';
   const combined=input.kind==='world'&&input.allowed.some(p=>p.kind==='reply')?
     ' COMBINED TICK: you are writing 1 post plus its replies in ONE response. First invent the post (concrete scene + hook), then write each reply to QUOTE or name a specific noun/phrase from THAT post text you just wrote — never generic praise. If a reply cannot name something from the post, omit that reply. Spread the emotional registers across the thread: do not make everyone flirty or everyone jokey — one can be petty, one sincere, one shocked, one unimpressed.':'';
-  const shape=' Return exactly one object with numeric schemaVersion: 1 and actions: an array of {type, actorId, text, target?, mediaIntent?}. For each action, copy type from permission.kind and copy actorId and target exactly from that permission. Omit target when it is not present. To skip an optional reply, omit its action. Every public post MUST include mediaIntent when no direct media ID is supplied: use {kind:"gif",query:"<character name> <visible action, emotion or scene in 2-4 words>"} so the visual belongs to this character and this exact moment (e.g. "Gojo laughing", "Yennefer angry", "Tifa bartending", "Naruto eating ramen"). Never a generic scenery query for a character post. Reply media is optional; add it when it sells the joke or reaction. Optional mediaIntent must obey the permission. For a world tick, also return worldEvent (an object with exactly one key "summary") and lifeEvents (an object with EXACTLY one entry per supplied actor ID, using the exact actorId strings like "cast-naruto" as keys — never handles, never @handles, no extra or missing keys). Each lifeEvents value needs exactly four string fields: location, summary, consequence, nextGoal. Before answering, verify every supplied actor ID appears exactly once as a lifeEvents key.';
+  const shape=' Return exactly one object with numeric schemaVersion: 1 and actions: an array of {type, actorId, text, target?, mediaIntent?}. Field names must be EXACTLY type, actorId, text, target, mediaIntent — never kind, content, message, body, targetId or replyTo. For each action, copy type from permission.kind and copy actorId and target exactly from that permission; omit target for a post. For replies on a world tick, the target is the granted postId string — copy it verbatim, never invent an id. To skip an optional reply, omit its action. Every public post MUST include mediaIntent when no direct media ID is supplied: use {kind:"gif",query:"<character name> <visible action, emotion or scene in 2-4 words>"} so the visual belongs to this character and this exact moment (e.g. "Gojo laughing", "Yennefer angry", "Tifa bartending", "Naruto eating ramen"). Never a generic scenery query for a character post. Reply media is optional; add it when it sells the joke or reaction. Optional mediaIntent must obey the permission. For a world tick, the FIRST action must be the post (type "post" by the allowed poster) with its mediaIntent, followed by the replies. Also return worldEvent (an object with exactly one key "summary") and lifeEvents (an object with EXACTLY one entry per supplied actor ID, using the exact actorId strings like "cast-naruto" as keys — never handles, never @handles, no extra or missing keys). Each lifeEvents value needs exactly four string fields: location, summary, consequence, nextGoal. Before answering, verify every supplied actor ID appears exactly once as a lifeEvents key.';
   const system=socialPrompt+(world?lifePrompt:'')+replyStyle+combined+shape;
   const prompt=JSON.stringify(input), output=maxTokens(input);
   const tokens=new TextEncoder().encode(system+prompt).byteLength+output;
@@ -199,6 +345,8 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
   // Leave slots for replies to consenting people even after the scheduled cast runs.
   const laneDaily=env.DEPLOYMENT_MODE==='guarded_demo'&&job.kind!=='react'?Math.max(1,daily-8):daily;
   const role=input.kind==='dm'?'dm_writer':input.kind==='world'?'director':'social_writer';
+  if(isAuto&&!fixtureMode)return raceWorld(env,job,input,system,prompt,output,tokens,now,
+    {orderedFree,orderedPaid,paidAllowlist,day,laneDaily,role,failed});
   for(const candidate of models){
     try{group=fixtureMode?undefined:(await checkOffer(env,candidate,now)).group;}catch(error){
       const failure=error as InferenceError;
@@ -271,6 +419,7 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
       const salvageable=world&&!fixtureMode&&event&&!repeats&&noPost&&job.error!=='missing_post';
       console.error(JSON.stringify({error:'invalid_model_output',model,job:job.id,kind:input.kind,structuralError:parsed.structuralError,
         actions:parsed.actions.length,allowed:input.allowed.map(a=>a.kind+':'+a.actorId),event:!!event,repeats:!!repeats,noPost:!!noPost,salvage:!!salvageable,
+        drops:(parsed.drops??[]).slice(0,8),
         raw:fixtureMode?undefined:JSON.stringify(String(typeof received==='string'?received:JSON.stringify(received)).slice(0,600))}));
       if(salvageable)throw new InferenceError('missing_post',45_000);
       throw new InferenceError('invalid_model_output',job.attempt===1?70_000:null);

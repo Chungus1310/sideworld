@@ -29,7 +29,7 @@ const env={DB,AI_ENABLED:'true',SIM_ENABLED:'true',WEB_MEDIA_ENABLED:live?'true'
 if(live){
   env.UNOROUTER_API_KEY=process.env.UNOROUTER_API_KEY;
   env.GIPHY_API_KEY=process.env.GIPHY_API_KEY;
-  env.AI_MODEL_ALLOWLIST??='nemotron-3-ultra-550b-a55b:free,gemini-3-flash:free';
+  env.AI_MODEL_ALLOWLIST??='nemotron-3-ultra-550b-a55b:free,gemini-3-flash:free,gemma-4-26b:free,nemotron-sea-lion-v4.8-120b-a12b:free';
   env.PAID_AI_MODEL_ALLOWLIST??='glm-5.3-flash,deepseek-v4.1-flash-1017';
   // Use the same combined action envelope in JSON mode. Tool wrappers can be enabled per model explicitly.
   env.AI_TOOL_MODELS??='';

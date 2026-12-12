@@ -163,7 +163,7 @@ async function queueWave(env:Env,job:Row,now:number){
     WHERE id=? AND status='running' AND lease_token=? AND lease_until>?`,speakers.length?'succeeded':'skipped',now,job.id,job.lease_token,now));
   await db.batch(statements);
 }
-async function contextFor(env:Env,job:Row,now:number){
+export async function contextFor(env:Env,job:Row,now:number){
   const db=env.DB;
   let candidate:Row|null, target:Row|null=null, tail:Row[]=[], life:Row|null=null, context:Record<string,unknown>={};
   // Combined auto post: one LLM call returns post + 3 replies. postId pre-generated in planTick payload.

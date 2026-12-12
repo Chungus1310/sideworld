@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Film,ImagePlus,Link2,Smile,X } from 'lucide-react';
+import { Film,ImagePlus,Link2,Search,Smile,X } from 'lucide-react';
 import type { Attachment } from '../../../packages/contracts/src/index.ts';
-import { mutate,useData } from './api.ts';
+import { mutate,request,useData } from './api.ts';
 import { useApp } from './context.tsx';
 
 const mediaUrl=(item:Attachment)=>'/api/v1/media/'+encodeURIComponent(item.id);
@@ -22,11 +22,28 @@ export function MediaTools({value,onChange,onInsert,onBusyChange,locked=false}:{
   const [panel,setPanel]=useState<'emoji'|'gif'|'image'|'link'|null>(null);
   const [query,setQuery]=useState(''),[url,setUrl]=useState(''),[alt,setAlt]=useState('');
   const [error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [live,setLive]=useState<{gifId:string;title:string;preview:string;page:string}[]|null>(null);
+  const [searching,setSearching]=useState(false);
   const gallery=useData<Attachment[]>(panel==='gif'||panel==='image'?'/media/gallery':null);
   const choices=(gallery.data??[]).filter(item=>(panel==='gif')===(item.license==='Reaction GIF'||item.license.includes('GIPHY'))&&
     (item.alt+' '+item.credit).toLowerCase().includes(query.trim().toLowerCase()));
-  const open=(next:typeof panel)=>{setError('');setQuery('');setPanel(panel===next?null:next);};
-  const attach=(item:Attachment)=>{onChange(item);setPanel(null);setQuery('');};
+  const open=(next:typeof panel)=>{setError('');setQuery('');setLive(null);setPanel(panel===next?null:next);};
+  const attach=(item:Attachment)=>{onChange(item);setPanel(null);setQuery('');setLive(null);};
+  const searchLive=async()=>{
+    const q=query.trim();
+    if(q.length<2||searching||locked)return;
+    setSearching(true);setError('');
+    try{
+      const page=await request<{gifId:string;title:string;preview:string;page:string}[]>('/media/giphy/search?q='+encodeURIComponent(q));
+      setLive(page.data);
+    }catch(e){setError((e as Error).message);}finally{setSearching(false);}
+  };
+  const importLive=async(item:{gifId:string;title:string})=>{
+    if(busy||locked)return;
+    setBusy(true);onBusyChange(true);setError('');
+    try{attach(await mutate<Attachment>('/media/giphy','POST',{gifId:item.gifId}));}
+    catch(e){setError((e as Error).message);}finally{setBusy(false);onBusyChange(false);}
+  };
   const save=async()=>{
     if(busy||locked)return;
     setBusy(true);onBusyChange(true);setError('');
@@ -47,8 +64,16 @@ export function MediaTools({value,onChange,onInsert,onBusyChange,locked=false}:{
     {(panel==='gif'||panel==='image')&&<div className="media-picker">
       <input type="search" aria-label={panel==='gif'?'Search GIFs':'Search images'} placeholder={panel==='gif'?'Find a reaction GIF':'Find a character image'} value={query} onChange={e=>setQuery(e.target.value)} />
       {gallery.busy&&<p role="status">Loading images…</p>}{gallery.error&&<p role="alert">{gallery.error.message}</p>}
-      {gallery.data&&!choices.length&&<p>No matches in this collection.</p>}
+      {gallery.data&&!choices.length&&panel==='image'&&<p>No matches in this collection.</p>}
+      {gallery.data&&!choices.length&&panel==='gif'&&query.trim().length>=2&&<button type="button" className="secondary" onClick={searchLive} disabled={searching||locked}>
+        <Search size={16}/> {searching?'Searching GIPHY…':`No collection match — search GIPHY for “${query.trim().slice(0,40)}”`}</button>}
+      {gallery.data&&!choices.length&&panel==='gif'&&query.trim().length<2&&<p>No matches in this collection. Type to search the collection or GIPHY.</p>}
       <div className="media-grid">{choices.map(item=><button type="button" key={item.id} disabled={locked} onClick={()=>attach(item)} title={item.alt}><img src={mediaUrl(item)} alt={item.alt} loading="lazy"/></button>)}</div>
+      {panel==='gif'&&live&&<>
+        <p className="muted">GIPHY results — tap to attach (attributed, PG-13 and below).</p>
+        {!live.length&&<p>No GIPHY matches. Try fewer words.</p>}
+        <div className="media-grid">{live.map(item=><button type="button" key={item.gifId} disabled={locked||busy} onClick={()=>importLive(item)} title={item.title}><img src={item.preview} alt={item.title} loading="lazy" referrerPolicy="no-referrer"/></button>)}</div>
+      </>}
       {panel==='image'&&status?.webMedia&&<button type="button" className="text-button" onClick={()=>open('link')} disabled={locked}><Link2 size={16}/> Use an image URL</button>}
     </div>}
     {panel==='link'&&<div className="media-picker media-fields">

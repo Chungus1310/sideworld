@@ -189,7 +189,34 @@ test('shared world validators require one event and every participant life', () 
   const valid = validateActions({ schemaVersion: 1, actions: [{ type: 'post', actorId: ids[0], text: 'The lights just died.', media: 'gif-naruto' }] }, [{ actorId: ids[0], kind: 'post', handles: [], media: ['gif-naruto'], requiredMedia: true }], false);
   assert.equal(valid.structuralError, false);
   const missing = validateActions({ schemaVersion: 1, actions: [{ type: 'post', actorId: ids[0], text: 'No image.' }] }, [{ actorId: ids[0], kind: 'post', handles: [], media: ['gif-naruto'], requiredMedia: true }], false);
-  assert.equal(missing.actions.length, 0);
+  // Lenient: the post is kept and the media pipeline backfills the GIF.
+  assert.equal(missing.actions.length, 1);
+  assert.equal(missing.actions[0].mediaIntent?.kind, 'gif');
+});
+
+test('action validation normalizes model field variants instead of nuking ticks', () => {
+  const post = { actorId: 'cast-levi', kind: 'post', handles: [] };
+  const reply = { actorId: 'cast-saitama', kind: 'reply', target: 'post-1', handles: ['levi'] };
+  // kind/content/targetId aliases, extra keys ignored, invented reply target
+  // remapped on world ticks only.
+  const world = validateActions({ schemaVersion: 1, reasoning: 'thinking', actions: [
+    { kind: 'post', actorId: 'cast-levi', content: 'Clean floor. Stay out.', id: 'made-up', mediaIntent: { kind: 'gif', query: 'Levi cleaning' } },
+    { kind: 'reply', actorId: 'cast-saitama', content: 'nice floor @levi', targetId: 'invented-id' },
+  ] }, [post, reply], true);
+  assert.equal(world.structuralError, false);
+  assert.equal(world.actions.length, 2);
+  assert.equal(world.actions[0].type, 'post');
+  assert.equal(world.actions[1].target, 'post-1');
+  assert.ok(world.drops.some(drop => drop.startsWith('remapped-target')));
+  // Same invented target off a world tick stays strict.
+  const strict = validateActions({ schemaVersion: 1, actions: [
+    { type: 'reply', actorId: 'cast-saitama', text: 'nice', target: 'invented-id' },
+  ] }, [reply], false);
+  assert.equal(strict.structuralError, true);
+  assert.equal(strict.actions.length, 0);
+  // Missing schemaVersion is accepted; a wrong one still fails.
+  assert.equal(validateActions({ actions: [] }, []).structuralError, false);
+  assert.equal(validateActions({ schemaVersion: 2, actions: [] }, []).structuralError, true);
 });
 
 test('fixture scheduler creates a world event without text-only bot output', async t => {
@@ -279,6 +306,27 @@ test('dm media stays inside the conversation', async t => {
   const shared = await call(base + '/media/' + link.id, { user: bob });
   assert.equal(shared.status, 302);
   assert.ok(String(shared.headers.get('location')).startsWith('https://'));
+});
+
+test('composer giphy search imports attributed gifs', async t => {
+  const { call, login } = harness(t, { WEB_MEDIA_ENABLED: 'true', GIPHY_API_KEY: 'test-key' });
+  const single = { type: 'gif', id: 'gif77abc', title: 'Cat blinking slowly', rating: 'g', is_sticker: 0, url: 'https://giphy.com/gifs/cat-blinking-gif77abc', images: { original: { url: 'https://media1.giphy.com/media/gif77abc/giphy.gif', size: '1200' } } };
+  mockFetch(t,
+    url => url.includes('/v1/gifs/search') ? { status: 200, json: giphyData() } : undefined,
+    url => url.startsWith('https://api.giphy.com/v1/gifs/') ? { status: 200, json: { data: single } } : undefined);
+  const anon = await call(base + '/media/giphy/search?q=cat');
+  assert.equal(anon.status, 401);
+  const alice = await login('gifsearcher');
+  const short = await call(base + '/media/giphy/search?q=x', { user: alice });
+  assert.equal(short.status, 422);
+  const found = expectStatus(await call(base + '/media/giphy/search?q=cat', { user: alice }), 200);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].gifId, 'gif77abc');
+  const imported = expectStatus(await call(base + '/media/giphy', { method: 'POST', user: alice, data: { gifId: 'gif77abc' } }), 201);
+  assert.equal(imported.id, 'giphy-gif77abc');
+  assert.equal(imported.credit, 'Powered by GIPHY');
+  const post = expectStatus(await call(base + '/posts', { method: 'POST', user: alice, key: 'gif-search-post12', data: { body: 'a cat for the timeline', media: imported.id } }), 201);
+  assert.equal(post.media?.id, imported.id);
 });
 
 test('bot media jobs resolve commons stills, giphy reactions and generated art', async t => {
@@ -755,16 +803,14 @@ test('failed free models fall through to the paid lane with metered cost', async
   });
   await planTick(env, Date.now());
   const job = sqlite.prepare("SELECT id FROM jobs WHERE kind='world' ORDER BY created_at DESC LIMIT 1").get();
-  const start = Date.now();
-  for (const [index, now] of [start, start + 130_000, start + 260_000].entries()) {
-    sqlite.prepare('UPDATE jobs SET run_after=? WHERE id=?').run(now - 1000, job.id);
-    await processJob(env, job.id, now);
-    assert.equal(sqlite.prepare('SELECT status,error FROM jobs WHERE id=?').get(job.id).status, index < 2 ? 'retry' : 'succeeded');
-    const runs = sqlite.prepare('SELECT model,cost_micros FROM inference_runs WHERE job_id=? ORDER BY attempt').all(job.id);
-    if (index < 2) assert.equal(runs[index]?.cost_micros, 0);
-    else assert.ok((runs[2]?.cost_micros ?? 0) > 0);
-  }
-  assert.deepEqual(chat, ['probe-a:free', 'probe-b:free', 'glm-5.3-flash']);
+  sqlite.prepare('UPDATE jobs SET run_after=? WHERE id=?').run(Date.now() - 1000, job.id);
+  await processJob(env, job.id, Date.now());
+  // One attempt: free round 1 (both models, either order), free round 2, then paid.
+  assert.equal(sqlite.prepare('SELECT status FROM jobs WHERE id=?').get(job.id).status, 'succeeded');
+  assert.deepEqual([...chat].sort(), ['glm-5.3-flash', 'probe-a:free', 'probe-a:free', 'probe-b:free', 'probe-b:free']);
+  const runs = sqlite.prepare('SELECT model,cost_micros FROM inference_runs WHERE job_id=? ORDER BY attempt').all(job.id);
+  assert.ok(runs.filter(run => run.cost_micros === 0).length >= 4);
+  assert.ok(runs.some(run => run.model === 'glm-5.3-flash' && run.cost_micros > 0));
   assert.equal(sqlite.prepare("SELECT count(*) n FROM posts WHERE world_event_id IS NOT NULL AND parent IS NULL AND source='simulation'").get().n, 1);
 });
 
@@ -847,7 +893,10 @@ test('tool-call outputs validate strictly and 429 backoff feeds the cooldown', a
   row = sqlite.prepare('SELECT status,error,run_after,attempt FROM jobs WHERE id=?').get(job1.id);
   assert.equal(row.error, 'provider_429');
   assert.equal(row.attempt, 2);
-  assert.ok(Math.abs(row.run_after - (t2 + 123_000)) < 2000);
+  // The race burned round 2's 429 at t1, so t2 rethrows the REMAINDER of that
+  // server backoff (123s - 80s simulated = 43s), but the retry floor
+  // (30s x attempt 2 = 60s) wins. Deterministic: all stamps are simulated.
+  assert.ok(Math.abs(row.run_after - (t2 + 60_000)) < 2000);
   const t3 = t2 + 10_000;
   sqlite.prepare('UPDATE jobs SET run_after=? WHERE id=?').run(t3, job1.id);
   await processJob(env, job1.id, t3);
@@ -855,6 +904,8 @@ test('tool-call outputs validate strictly and 429 backoff feeds the cooldown', a
   assert.equal(sqlite.prepare('SELECT error FROM jobs WHERE id=?').get(job1.id).error, 'provider_429');
   assert.equal(sqlite.prepare("SELECT count(*) n FROM inference_runs WHERE job_id=? AND status='failed'").get(job1.id).n, 2);
   const t4 = slotStart + SLOT + 1000;
+  // Simulate the 429 backoff expiring before the next slot ticks.
+  sqlite.prepare('UPDATE model_health SET cooldown_until=0').run();
   await planTick(env, t4);
   const job2 = sqlite.prepare("SELECT id FROM jobs WHERE kind='world' AND status='queued' ORDER BY created_at DESC LIMIT 1").get();
   assert.ok(job2);

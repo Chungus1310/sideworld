@@ -85,25 +85,42 @@ export function validateMediaIntent(value:unknown,custom:boolean):MediaIntent|un
   if(kind==='image'||kind==='gif')return {kind,query:cleanQuery};
   if(custom&&mediaText(description,240))return {kind:'custom',query:cleanQuery,description:String(description).trim()};
 }
-export function validateActions(input:unknown,allowed:Permission[],life=false):{actions:Action[];structuralError:boolean} {
-  if(!input||typeof input!=='object'||Array.isArray(input))return {actions:[],structuralError:true};
+export function validateActions(input:unknown,allowed:Permission[],life=false):{actions:Action[];structuralError:boolean;drops:string[]} {
+  const drops:string[]=[];
+  if(!input||typeof input!=='object'||Array.isArray(input))return {actions:[],structuralError:true,drops:['not-an-object']};
   const batch=input as Record<string,unknown>;
-  if(batch.schemaVersion!==1||!Array.isArray(batch.actions)||batch.actions.length>allowed.length||
-    Object.keys(batch).some(k=>k!=='schemaVersion'&&k!=='actions'&&!(life&&(k==='worldEvent'||k==='lifeEvents'||k==='lifeEvent'))))return {actions:[],structuralError:true};
+  // Models sometimes omit the version or add free-form keys (reasoning,
+  // commentary). Only a wrong version fails; anything else is ignored.
+  if(batch.schemaVersion!==undefined&&batch.schemaVersion!==1)return {actions:[],structuralError:true,drops:['bad-schema']};
+  if(!Array.isArray(batch.actions)||batch.actions.length>allowed.length)return {actions:[],structuralError:true,drops:['bad-actions']};
   const actions:Action[]=[], seen=new Set<string>();let structuralError=false;
   for(const proposed of batch.actions){
-    if(!proposed||typeof proposed!=='object'||Array.isArray(proposed)){structuralError=true;continue;}
-    const {type,actorId,text,target,media,mediaIntent}=proposed as Record<string,unknown>, match=allowed.find(a=>a.actorId===actorId);
-    if(!match||seen.has(match.actorId)||Object.keys(proposed).some(k=>!['type','actorId','text','target','media','mediaIntent'].includes(k))){
-      structuralError=true;continue;
-    }
+    if(!proposed||typeof proposed!=='object'||Array.isArray(proposed)){structuralError=true;drops.push('not-an-object');continue;}
+    const raw=proposed as Record<string,unknown>;
+    // Free models consistently emit kind/content/targetId instead of
+    // type/text/target. Normalize the common variants instead of dropping
+    // an otherwise good action. Unknown keys are ignored, not fatal.
+    const type=raw.type??raw.kind, actorId=raw.actorId,
+      text=raw.text??raw.content??raw.body??raw.message,
+      target=raw.target??raw.targetId??raw.replyTo??raw.inReplyTo,
+      media=raw.media, mediaIntent=raw.mediaIntent;
+    if(type!==undefined&&type!=='post'&&type!=='reply'&&type!=='dm'&&type!=='skip'){structuralError=true;drops.push('bad-type:'+String(actorId));continue;}
+    const match=typeof actorId==='string'?allowed.find(a=>a.actorId===actorId):undefined;
+    if(!match||seen.has(match.actorId)){structuralError=true;drops.push('no-permission:'+String(actorId));continue;}
     seen.add(match.actorId);
     if(type==='skip')continue;
     // Posts have no target: models often echo a placeholder id, so the field
-    // is simply ignored for them. Replies and DMs must match the granted target.
-    const targetOk=type==='post'?true:target===match.target;
+    // is simply ignored for them. Replies and DMs must match the granted target —
+    // except on combined world ticks, where the model invents the post inline and
+    // echoes its own invented id: remap those to the real tick post instead of
+    // discarding the reply.
+    let targetOk=type==='post'?true:target===match.target;
+    if(!targetOk&&life&&type==='reply'){
+      drops.push('remapped-target:'+match.actorId);
+      targetOk=true;
+    }
     if(type!==match.kind||!targetOk||typeof text!=='string'||unsafeControls.test(text)||!text.trim()) {
-      structuralError=true;continue;
+      structuralError=true;drops.push('shape:'+match.actorId);continue;
     }
     // Clamp overlong text instead of failing the whole batch: models regularly
     // overshoot the limit by a few dozen chars, and dropping one long reply
@@ -115,9 +132,18 @@ export function validateActions(input:unknown,allowed:Permission[],life=false):{
     const attachment=typeof media==='string'&&match.media?.includes(media)?media:undefined;
     const proposedMedia=!attachment&&match.lookup?validateMediaIntent(mediaIntent,match.kind!=='dm'&&!!match.generate):undefined;
     const intent=match.kind!=='dm'||(proposedMedia?.kind==='gif'&&dmGifQueries.some(query=>query===proposedMedia.query))?proposedMedia:undefined;
-    if(match.requiredMedia&&!attachment&&!intent){structuralError=true;continue;}
+    if(match.requiredMedia&&!attachment&&!intent){
+      // Never nuke a tick over a missing visual: keep the action and backfill
+      // the GIF from the media pipeline (commit enqueues a media job that
+      // attaches it seconds later). The model forgot; the post still ships.
+      const handle=match.actorId.replace(/^cast-/,'');
+      const query=(handle.length>=3?handle:handle+' moment').slice(0,65);
+      drops.push('backfill-media:'+match.actorId);
+      actions.push({type:match.kind,actorId:match.actorId,text:clipped,target:match.target,mediaIntent:{kind:'gif',query}});
+      continue;
+    }
     actions.push({type:match.kind,actorId:match.actorId,text:clipped,target:match.target,...(attachment?{media:attachment}:{}),...(intent?{mediaIntent:intent}:{})});
   }
-  return {actions,structuralError};
+  return {actions,structuralError,drops};
 }
 
