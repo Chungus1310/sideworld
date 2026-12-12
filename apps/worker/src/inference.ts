@@ -21,7 +21,9 @@ export const primaryModel='glm-5.3-flash';
 export const fallbackModel='deepseek-v4.1-flash-1017';
 export const autoPrimaryModel='nemotron-3-ultra-550b-a55b:free';
 export const autoFallbackModel='gemini-3-flash:free';
-const paidDailyLimit=12, paidBackgroundLimit=6, paidDailyMicros=5000;
+// Paid call caps per day. glm-5.3-flash costs ~$0.0045/1M input via the cheapest
+// group, so a full reply day (hundreds of calls x ~5k tokens) is a few cents.
+const paidDailyLimit=600, paidBackgroundLimit=150, paidDailyMicros=500_000;
 export function paidModels(env:Env){
   if(env.DEPLOYMENT_MODE!=='guarded_demo'||env.ALLOW_PAID_MODELS!=='true')return [];
   const models=(env.PAID_AI_MODEL_ALLOWLIST??'').split(',').map(s=>s.trim()).filter(Boolean);
@@ -43,7 +45,9 @@ export async function checkOffer(env:Env,model:string,now:number){
   const cached=await one(env.DB,'SELECT model,verified_at,enabled,cooldown_until,error,input_price,output_price FROM model_health WHERE model=?',model);
   const validFree=(input:unknown,output:unknown)=>input===0&&output===0;
   // Invalid output is local to a job. Older deployments may have cooled the entire model.
-  if(cached&&cached.error!=='invalid_model_output'&&cached.cooldown_until>now)throw new InferenceError(cached.error??'provider_cooldown',cached.cooldown_until-now);
+  // Paid models have no rate limit on the provider side; a cooldown row is
+  // always stale bookkeeping, so re-verify the offer instead of waiting.
+  if(!paid&&cached&&cached.error!=='invalid_model_output'&&cached.cooldown_until>now)throw new InferenceError(cached.error??'provider_cooldown',cached.cooldown_until-now);
   if(!paid&&cached?.enabled===1&&cached.verified_at>now-maxModelAge&&validFree(cached.input_price,cached.output_price))
     return {input:0,output:0};
   let stage='price';
