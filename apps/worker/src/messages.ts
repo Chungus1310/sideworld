@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import type { Conversation,Message } from '../../../packages/contracts/src/index.ts';
 import { actorCols,actorDto,blockPair,getActor,jobInsert,visibleActor } from './access.ts';
-import { all,body,content,cursor,fail,id,jsonify,member,one,paged,rate,run,saveKey,sql,withDuplicate,type Binding,type C,type Row } from './base.ts';
+import { all,body,content,cursor,fail,id,isFixture,jsonify,member,one,paged,rate,run,saveKey,sql,withDuplicate,type Binding,type C,type Row } from './base.ts';
+import { inferenceReady,privateReady } from './inference.ts';
 import { notification } from './social.ts';
 import { checkAttachment,mediaProjection } from './media.ts';
 export const messages=new Hono<Binding>();
@@ -77,7 +78,8 @@ messages.post('/:id/messages',async c=>{
   const route='message:'+x.id;
   const result=await withDuplicate(c,route,{value,...(media?{media}:{})},async (mid,k,sig)=>{
     const now=Date.now();
-    const schedule=!!value&&x.kind==='human_bot'&&user.dmAiConsent&&c.env.AI_ENABLED==='true'&&(c.env.PRIVATE_AI_ENABLED==='true'||c.env.FIXTURE_MODE==='true');
+    const fixture=isFixture(c.env);
+    const schedule=!!value&&x.kind==='human_bot'&&user.dmAiConsent&&inferenceReady(c.env,fixture)&&privateReady(c.env,fixture);
     const lookup=`SELECT x.sequence FROM conversations x JOIN actors a ON a.id=? JOIN actors b ON b.id=? JOIN users u ON u.id=a.owner
       WHERE x.id=? AND x.state='accepted' AND a.status='active' AND b.status='active' AND a.dm_enabled=1 AND b.dm_enabled=1
       AND u.status='active' AND ${blockPair('a','b')}`;

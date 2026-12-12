@@ -1,17 +1,21 @@
 import { Hono } from 'hono';
 import { loreFor,voiceExcerpt,type Card } from '../../../packages/card-codec/src/index.ts';
 import { searchTerms } from '../../../packages/contracts/src/index.ts';
-import { characterLife,fandomVoice,socialFixtureMedia } from '../../../packages/contracts/src/world-life.ts';
-import { SLOT,DAY,advanceLife,dmGifQueries,selectDue,stableHash,validateMediaIntent } from '../../../packages/sim-core/src/index.ts';
+import { SLOT,DAY,advanceLife,dmGifQueries,selectDue,stableHash,validateMediaIntent,type LifeEvent } from '../../../packages/sim-core/src/index.ts';
 import { blockPair,botEligible,jobInsert,removePost } from './access.ts';
-import { all,fail,id,isFixture,jsonify,one,rate,run,session,sql,type Binding,type Database,type Env,type Row,type Statement } from './base.ts';
+import { all,fail,id,isFixture,isLocalNode,jsonify,one,rate,run,session,sql,type Binding,type Database,type Env,type Row,type Statement } from './base.ts';
 import { generate,InferenceError,inferenceReady,privateReady,type InferenceInput } from './inference.ts';
 import { resolveBotMedia } from './bot-media.ts';
 import { imageGenerationReady,webMediaReady } from './media.ts';
 import { imageModel,unoImage } from './unorouter.ts';
-import { castEpisode } from './cast-life.ts';
 
 const waiting="('queued','retry','dispatched','running')";
+const worldEventIdForTick=(tick:string)=>'world-'+tick;
+function fixtureGallery(env:Env,actor:string){
+  // Copyright retirement: no static fandom gallery. Live mode never attaches a
+  // canned asset; only generated media (via the media job) can be attached.
+  return [];
+}
 const publicSource=`p.status='approved' AND p.visibility='public' AND a.visibility='public' AND a.status IN ('active','paused')
   AND (a.kind<>'human' OR (a.bots_enabled=1 AND EXISTS(SELECT 1 FROM users u WHERE u.id=a.owner AND u.ai_consent_at IS NOT NULL AND u.status='active')))`;
 const leased="EXISTS(SELECT 1 FROM jobs WHERE id=? AND status='running' AND lease_token=? AND lease_until>?)";
@@ -39,62 +43,60 @@ export async function planTick(env:Env,now:number){
   const fixture=isFixture(env);
   // Global 3/hour cadence: one auto post per 20-minute slot, constant intervals.
   const slot=Math.floor(now/SLOT),tick='auto-'+slot,seed=stableHash(tick),ready=flags.ai&&inferenceReady(env,fixture);
-  // Scripted cast episodes are outage fallback only — never prefer them over live LLM when ready.
-  // (guarded_demo still uses live inference; authored kicks in only if catalog/budget/keys fail.)
-  const authored=!fixture&&!ready;
   if(await one(db,'SELECT id FROM ticks WHERE id=?',tick))return;
   const eligible=await all<Row&{id:string;owner:string|null;due_at:number;last_post_at:number|null}>(db,`SELECT a.id,a.name,a.owner,a.tags,a.world,a.version card_version,
-    r.due_at,r.last_post_at,r.activity,r.version,r.fictional_at,r.goal,r.location,
-    (SELECT l.summary FROM actor_life_events l WHERE l.actor_id=a.id ORDER BY l.fictional_at DESC,l.id DESC LIMIT 1) last_event,
-    (SELECT count(*) FROM actor_life_events l WHERE l.actor_id=a.id AND l.origin='authored' AND l.status='recorded') authored_count
+    r.due_at,r.last_post_at,r.activity,r.version,r.fictional_at,r.goal,r.location
     FROM actor_runtime r JOIN actors a ON a.id=r.actor_id JOIN character_cards k ON k.actor_id=a.id
     WHERE ${botEligible('a','k')}
       AND NOT EXISTS(SELECT 1 FROM actor_life_events l WHERE l.actor_id=a.id AND l.status='pending')
     ORDER BY r.due_at,r.actor_id LIMIT 24`,);
   if(!eligible.length){
     await db.batch([
-      sql(db,"INSERT OR IGNORE INTO ticks(id,world,slot,seed,status,selected,created_at,finished_at) VALUES(?,'jjk',?,?, 'skipped','[]',?,?)",
+      sql(db,"INSERT OR IGNORE INTO ticks(id,world,slot,seed,status,selected,created_at,finished_at) VALUES(?,'commons',?,?, 'skipped','[]',?,?)",
         tick,slot,seed,now,now),
     ]);
     return;
   }
-  const scripted=authored?eligible.filter(a=>castEpisode(a.id,a.authored_count)):[];
-  const pool=scripted.length?scripted:eligible;
-  // Random fair pick: 1 poster + up to 3 repliers, stable per slot but spread via last_post_at.
+  const world=eligible[stableHash(tick)%eligible.length].world;
+  const pool=eligible.filter(actor=>actor.world===world);
+  // Pick every participant from one world so the event has a coherent local context.
   const picked=selectDue(pool,seed,4);
   const poster=picked[0], repliers=picked.slice(1,4).map(a=>a.id);
   const postId=id(), event=tick+':'+poster.id;
-  const episode=authored?castEpisode(poster.id,poster.authored_count):undefined;
   const clock=Math.max(poster.fictional_at+1,now), actorSeed=stableHash(poster.id+':'+clock);
   const patch=advanceLife({id:poster.id,tags:poster.tags,activity:poster.activity},clock,actorSeed);
-  const moments=fixture&&poster.id.startsWith('fandom-')?characterLife[poster.id.slice(7)]:undefined;
-  const choices=moments?.filter(moment=>moment.fact!==poster.last_event);
-  const moment=choices?.length?choices[actorSeed%choices.length]:undefined;
-  const location=episode?.place??(fixture?moment?.place??patch.location:poster.location);
-  const summary=episode?.fact??(fixture?moment?.fact??poster.name+' spent some time '+patch.routine+' '+location+'.':
-    poster.name+' pushed "'+patch.goal+'" at '+location+' after '+patch.routine+'.');
-  const goal=episode?.goal??(fixture?patch.goal:poster.goal);
-  const live=ready&&!fixture&&!episode, outcome=live?'pending':'recorded';
+  // Live ticks stay neutral until the model reports: no scripted episodes, no
+  // pre-seeded moments. The placeholder row only patches routine/goal.
+  const location=fixture?patch.location:poster.location;
+  const summary=fixture
+    ?poster.name+' spent some time '+patch.routine+' '+location+'.'
+    :poster.name+' pushed "'+patch.goal+'" at '+location+' after '+patch.routine+'.';
+  const goal=fixture?patch.goal:poster.goal;
+  const live=ready, outcome=live?'pending':'recorded';
   const statements:Statement[]=[
     sql(db,"INSERT OR IGNORE INTO ticks(id,world,slot,seed,status,selected,created_at,finished_at) VALUES(?,?,?,?,?,?,?,?)",
-      tick,poster.world,slot,seed,picked.length&&ready?'active':episode?'complete':'skipped',JSON.stringify(picked.map(a=>a.id)),now,picked.length&&ready?null:now),
+      tick,poster.world,slot,seed,picked.length&&ready?'active':'skipped',JSON.stringify(picked.map(a=>a.id)),now,picked.length&&ready?null:now),
     sql(db,`UPDATE actor_runtime SET mood=CASE WHEN ? THEN mood ELSE ? END,
       goal=CASE WHEN ? THEN goal ELSE ? END,location=CASE WHEN ? THEN location ELSE ? END,due_at=?,fictional_at=?,version=version+1
       WHERE actor_id=? AND version=? AND EXISTS(SELECT 1 FROM ticks WHERE id=? AND created_at=?)
       AND NOT EXISTS(SELECT 1 FROM actor_life_events WHERE actor_id=? AND status='pending')`,
-      Number(!fixture),patch.mood,Number(!fixture&&!episode),goal,Number(!fixture&&!episode),location,patch.dueAt,clock,poster.id,poster.version,tick,now,poster.id),
+      Number(!fixture),patch.mood,Number(!fixture),goal,Number(!fixture),location,patch.dueAt,clock,poster.id,poster.version,tick,now,poster.id),
     sql(db,`INSERT OR IGNORE INTO actor_life_events(id,actor_id,tick_id,location,summary,caption,created_at,status,origin,consequence,next_goal,fictional_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,event,poster.id,tick,location,summary,episode?.post??moment?.post??'',now,outcome,
-      episode?'authored':fixture?'fixture':'fallback',episode?.consequence??'',goal,clock),
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,event,poster.id,tick,location,summary,'',now,outcome,
+      fixture?'fixture':'fallback',patch.goal,goal,clock),
   ];
-  if(episode)statements.push(...await publishCastEpisode(db,episode,event,poster.id,poster.world,now));
-  else if(ready)statements.push(jobInsert(db,{job:id(),kind:'world',owner:null,actor:poster.id,subject:tick,target:poster.world,version:poster.card_version,
+  for(const participant of picked.slice(1)){
+    const participantClock=Math.max(participant.fictional_at+1,clock);
+    const participantPatch=advanceLife({id:participant.id,tags:participant.tags,activity:participant.activity},participantClock,stableHash(participant.id+':'+participantClock));
+    statements.push(sql(db,`INSERT OR IGNORE INTO actor_life_events(id,actor_id,tick_id,location,summary,caption,created_at,status,origin,consequence,next_goal,fictional_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,event+':'+participant.id,participant.id,tick,participant.location,participant.name+' was present for the same shared moment.','',now,outcome,
+      fixture?'fixture':'fallback',participant.goal,participant.goal,participantClock));
+  }
+  if(ready)statements.push(jobInsert(db,{job:id(),kind:'world',owner:null,actor:poster.id,subject:tick,target:poster.world,version:poster.card_version,
     dedupe:'tick:'+event,priority:30,due:now+(isFixture(env)?0:1000+actorSeed%30_000),now,
     payload:JSON.stringify({repliers,postId}),maxAttempts:9},
     '1'));
-  statements.push(sql(db,`UPDATE ticks SET status=CASE WHEN EXISTS(SELECT 1 FROM actor_life_events l WHERE l.tick_id=ticks.id AND l.origin='authored') THEN 'complete' ELSE 'skipped' END,
-    finished_at=? WHERE id=? AND status='active'
-    AND NOT EXISTS(SELECT 1 FROM jobs WHERE kind='world' AND subject=?)`,now,tick,tick));
+  // The world job owns settlement; keep this tick active until it commits.
   await db.batch(statements);
 }
 export async function recall(db:Database,actor:string,context:string,conv:string|null,now:number,counterpart:string|null=null,beforeSequence=Number.MAX_SAFE_INTEGER) {
@@ -134,69 +136,6 @@ export function observe(db:Database,s:{actor:string;source:string;revision:numbe
 const replyTarget=(db:Database,job:Row)=>one(db,`SELECT p.id,p.author actor,p.depth,p.revision,p.body,p.world,p.parent,p.root,a.owner,a.name,a.handle,a.bio,a.kind
   FROM posts p JOIN actors a ON a.id=p.author WHERE p.id=? AND p.revision=? AND p.depth<4 AND ${publicSource}`,job.subject,job.version);
 const replyAccess=`${publicSource} AND ${blockPair('speaker','a')} AND ${visibleThread('speaker')}`;
-const ambientReactions=[
-  {cue:/\b(?:saucer|molting|feather|cup recovered)\b/iu,lines:['the tea has entered its incident report era 😭','pls i need a kitchen update ☕','not the saucer arc again 💀']},
-  {cue:/\b(?:side gate|side-gate|no key)\b/iu,lines:['label the person who keeps losing it next 😭','locksmiths getting the last laugh here 💀','this key has more lore than my house keys']},
-  {cue:/\b(?:lost property|platform two|staff only)\b/iu,lines:['platform two has beef with the entire transit system 😭','station lore is getting out of hand 🚃','nanami vs the station: season 12']},
-  {cue:/\b(?:crow|petition|ribbon)\b/iu,lines:['the crow has better negotiating skills than me 😭','somebody put the crow on payroll 🐦‍⬛','team crow no question 💀']},
-  {cue:/\b(?:bridge|baker|clay loaf|statue)\b/iu,lines:['do we get bread if we cross or what 🍞','i love how the loaf ended up being the main character 😭','the statue ate and left no crumbs. literally']},
-  {cue:/\b(?:receipt|expense|refund|reimburse)\w*/iu,lines:['drop the receipt 😭🧾','i need to see what they put on the form 💀','finance is SHAKING rn']},
-  {cue:/\b(?:map|maps|road|directions)\b/iu,lines:['gps could NEVER 🗺️','the map is fighting for its life 😭','navigation by bakery is elite actually']},
-  {cue:/\b(?:curse|curses|cursed|haunted)\b/iu,lines:['the curse saw this and logged in 💀','id be changing my locks ngl','cursed behavior honestly']},
-  {cue:/\b(?:sideways|upside down|tilted)\b/iu,lines:['my first question is what happened to the furniture 😭','oh so gravity is optional now','the castle is so real for that']},
-  {cue:/\b(?:crepe|pastry|cake|bread|sugar|snack)\w*/iu,lines:['ngl id ask for a bite 🍞','ok but how was it?? review needed','food lore > plot lore always']},
-  {cue:/\b(?:parking|talisman|overtime|closing|roll|umbrella)\b/iu,lines:['this is so real it hurts 😭','F in chat honestly','need part 2 rn 👀']},
-  {cue:/\b(?:sword|shrines?|offering|spell|magic|wizard|castle|door)\b/iu,lines:['magic drama is my favorite genre ✨','the door did WHAT 💀','spell details or it did not happen']},
-  {cue:/\b(?:dog|cloak|rain|storm|thunder|marshmallow|cravat)\b/iu,lines:['the visual here is insane 😭','protect him at all costs 🐕','this keeps getting better omg']},
-];
-
-async function ambientReplies(db:Database,post:string,world:string,body:string,now:number){
-  const accounts=await all<{id:string;world:string}>(db,`SELECT id,world FROM actors
-    WHERE kind='ambient' AND status='active' AND visibility='public' AND owner IS NULL
-    ORDER BY (world=?) DESC,id LIMIT 16`,world);
-  const seed=stableHash(post);
-  accounts.sort((a,b)=>Number(b.world===world)-Number(a.world===world)
-    ||stableHash(post+a.id)-stableHash(post+b.id));
-  const topic=ambientReactions.find(entry=>entry.cue.test(body));
-  const opening=body.match(/^[\p{L}\p{N}][\p{L}\p{N}’' \t-]{2,48}/u)?.[0]?.trim().replace(/\s+\S+$/,'');
-  const generic=['hang on i need context 👀','this lives in my head now 👀','ok this is my favorite thread today 😭','F in chat honestly','need part 2 rn 👀'];
-  return accounts.slice(0,2).map((account,index)=>{
-    // First ambient quotes the hook; the second gets its own line so the pair never duplicates.
-    const reaction=index===0
-      ?(topic?topic.lines[seed%topic.lines.length]:opening?`wait, “${opening}”?? 👀`:'hang on i need context 👀')
-      :(topic?topic.lines[(seed+1)%topic.lines.length]:generic[(seed+index)%generic.length]);
-    return sql(db,`INSERT OR IGNORE INTO posts(id,author,body,kind,parent,root,depth,world,source,created_at,action_key)
-      SELECT ?,?,?,'reply',?,?,1,?,'ambient',?,? WHERE EXISTS(SELECT 1 FROM posts WHERE id=?)`,
-      id(),account.id,reaction,post,post,world,now,'ambient:'+post+':'+index,post);
-  });
-}
-
-async function publishCastEpisode(db:Database,episode:NonNullable<ReturnType<typeof castEpisode>>,event:string,actor:string,world:string,now:number){
-  const post=id();
-  // Outage fallback must never go bare: default to the character's own gallery still when the episode omits media.
-  const fallbackMedia=actor.startsWith('fandom-')?'gallery-'+actor.slice(7):null;
-  const statements=[sql(db,`INSERT OR IGNORE INTO posts(id,author,body,kind,world,source,created_at,action_key,media_id)
-    SELECT ?,a.id,?,'post',?,'simulation',?,?,(SELECT id FROM media WHERE id=? AND status='approved')
-    FROM actors a JOIN character_cards k ON k.actor_id=a.id
-    WHERE a.id=? AND ${botEligible('a','k')} AND EXISTS(SELECT 1 FROM actor_life_events WHERE id=? AND status='recorded')`,
-  post,episode.post,world,now,'authored:'+event,episode.media??fallbackMedia,actor,event)];
-  for(const [handle,body] of episode.replies){
-    const reply=id(), speaker='fandom-'+handle;
-    statements.push(sql(db,`INSERT OR IGNORE INTO posts(id,author,body,kind,parent,root,depth,world,source,created_at,action_key)
-      SELECT ?,a.id,?,'reply',p.id,p.id,1,p.world,'simulation',?,?
-      FROM actors a JOIN character_cards k ON k.actor_id=a.id JOIN posts p ON p.id=?
-      WHERE a.id=? AND ${botEligible('a','k')} AND p.status='approved'`,
-    reply,body,now,'authored-reply:'+event+':'+handle,post,speaker));
-    const guard='EXISTS(SELECT 1 FROM posts WHERE id=?)';
-    statements.push(observe(db,{actor:speaker,source:post,revision:1,summary:episode.post,world,target:actor,
-      scope:'public',scopeId:world,now,guard,params:[reply]}),
-    observe(db,{actor,source:reply,revision:1,summary:body,world,target:speaker,
-      scope:'public',scopeId:world,now,guard,params:[reply]}));
-  }
-  statements.push(...await ambientReplies(db,post,world,episode.post,now));
-  return statements;
-}
-
 async function queueWave(env:Env,job:Row,now:number){
   const db=env.DB,target=await replyTarget(db,job);
   if(!target){await finish(env,job,'cancelled','stale',null,now);return;}
@@ -205,11 +144,10 @@ async function queueWave(env:Env,job:Row,now:number){
     JOIN character_cards k ON k.actor_id=speaker.id JOIN actor_runtime r ON r.actor_id=speaker.id
     JOIN posts p ON p.id=? JOIN actors a ON a.id=p.author
     LEFT JOIN actor_relationships ar ON ar.actor_id=speaker.id AND ar.target=a.id
-    WHERE speaker.id<>a.id AND speaker.id NOT LIKE 'seed-%' AND ${botEligible('speaker','k')} AND ${replyAccess}
+    WHERE speaker.id<>a.id AND ${botEligible('speaker','k')} AND ${replyAccess}
     AND (r.last_reply_at IS NULL OR r.last_reply_at<?)
     AND (speaker.world=? OR ar.familiarity>0
-      OR EXISTS(SELECT 1 FROM follows f WHERE f.follower=speaker.id AND f.followee=a.id)
-      OR speaker.id LIKE 'fandom-%')
+      OR EXISTS(SELECT 1 FROM follows f WHERE f.follower=speaker.id AND f.followee=a.id))
     AND NOT EXISTS(SELECT 1 FROM posts prior WHERE prior.parent=p.id AND prior.author=speaker.id AND prior.status='approved')
     AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.kind='wave' AND j.subject=p.id AND j.version=p.revision AND j.actor_id=speaker.id)
     ORDER BY (speaker.world=?) DESC,(EXISTS(SELECT 1 FROM follows f WHERE f.follower=speaker.id AND f.followee=a.id)) DESC,
@@ -241,12 +179,13 @@ async function contextFor(env:Env,job:Row,now:number){
     candidate=await one(db,`SELECT ${baseSpeaker} ${botFrom}
       WHERE a.id=? AND a.world=? AND a.version=? AND r.fictional_at=? AND ${botEligible('a','k')}`,job.actor_id,job.target,job.version,life.fictional_at);
     if(!candidate)return null;
-    // Fetch up to 3 random eligible repliers (exclude poster, exclude pending, bot-eligible).
+     // Fetch the selected participants whose pending life rows belong to this tick.
     if(replierIds.length){
       const placeholders=replierIds.map(()=>'?').join(',');
-      combinedRepliers=await all(db,`SELECT ${baseSpeaker} ${botFrom}
+      combinedRepliers=await all(db,`SELECT ${baseSpeaker},ar.familiarity,ar.affinity,ar.trust,ar.tension ${botFrom}
+        LEFT JOIN actor_relationships ar ON ar.actor_id=a.id AND ar.target=?
         WHERE a.id IN (${placeholders}) AND a.id<>? AND ${botEligible('a','k')}
-        AND NOT EXISTS(SELECT 1 FROM actor_life_events l WHERE l.actor_id=a.id AND l.status='pending')`,...replierIds,candidate.id);
+         AND EXISTS(SELECT 1 FROM actor_life_events l WHERE l.actor_id=a.id AND l.tick_id=? AND l.status='pending')`,candidate.id,...replierIds,candidate.id,job.subject);
     }
     context={fictionalTime:new Date(life.fictional_at).toISOString(),postId:combinedPostId};
   }else if(job.kind==='dm'){
@@ -299,13 +238,10 @@ async function contextFor(env:Env,job:Row,now:number){
       one(db,'SELECT title,lore FROM worlds WHERE id=?',a.world)
     ]);
     const fixtureHistory=life&&isFixture(env)?[life as typeof history[number],...history].slice(0,5):history;
-    const voice=voiceExcerpt([fandomVoice[a.id.startsWith('fandom-')?a.id.slice(7):''],a.voice,
+    const voice=voiceExcerpt([a.voice,
       card.personality.slice(0,400),card.description.slice(0,300)].filter(Boolean).join('\n'),a.name);
-    const fixtureCaption=isFixture(env)?life?.caption:undefined;
-    const media=['gallery-gojo-wave','gallery-gojo-smirk','gallery-frieren-pat','gallery-frieren-stare'];
-    const own=a.id.startsWith('fandom-')?socialFixtureMedia[a.id.slice(7)]:undefined;
-    if(own&&!media.includes('gallery-'+own))media.unshift('gallery-'+own);
-    const allowed:InferenceInput['allowed']=[{actorId:a.id,kind:'post',handles:[],media,
+    const fixtureCaption=isFixture(env)?(life?.caption||String(card.first_mes??'').trim()||undefined):undefined;
+    const allowed:InferenceInput['allowed']=[{actorId:a.id,kind:'post',handles:[],media:isFixture(env)?[`gif-${a.handle}`]:[],requiredMedia:true,
       lookup:webMediaReady(env),generate:env.DEPLOYMENT_MODE==='guarded_demo'&&imageGenerationReady(env)}];
     const speakers:InferenceInput['speakers']=[{id:a.id,name:a.name,handle:a.handle,voice,publicBio:a.bio,routine:[a.location,a.mood].join(', '),
       recentLife:fixtureHistory.map(({summary,consequence,location,fictional_at})=>({summary,consequence,location,fictional_at})),
@@ -315,19 +251,20 @@ async function contextFor(env:Env,job:Row,now:number){
       lore:loreFor(card,reference).slice(0,4).map(l=>l.slice(0,200))}];
     // Add repliers: each gets reply permission targeting the pre-generated postId.
     for(const r of combinedRepliers){
-      // Repliers stay lean on purpose: short voice, 3 memories, 1 lore excerpt.
-      // They only need the poster's hook to riff on, not the poster's full history.
+      // Repliers get their own recent life so the model can ground each reply
+      // in that character's actual situation, not just the poster's hook.
       const rcard=JSON.parse(r.definition) as Card;
       const rmem=(await recall(db,r.id,reference,null,now,a.id)).slice(0,3);
-      const rvoice=voiceExcerpt([fandomVoice[r.id.startsWith('fandom-')?r.id.slice(7):''],r.voice,
+      const rhistory=await all<{summary:string;consequence:string;location:string;fictional_at:number}>(db,`SELECT substr(summary,1,200) summary,
+        substr(consequence,1,140) consequence,location,fictional_at FROM actor_life_events
+        WHERE actor_id=? AND status='recorded' AND origin<>'fallback' AND fictional_at<? ORDER BY fictional_at DESC,id DESC LIMIT 2`,
+        r.id,life?.fictional_at??Number.MAX_SAFE_INTEGER);
+      const rvoice=voiceExcerpt([r.voice,
         rcard.personality.slice(0,200),rcard.description.slice(0,140)].filter(Boolean).join('\n'),r.name,a.name);
-      const rmedia=['gallery-gojo-wave','gallery-gojo-smirk','gallery-frieren-pat','gallery-frieren-stare'];
-      const rown=r.id.startsWith('fandom-')?socialFixtureMedia[r.id.slice(7)]:undefined;
-      if(rown&&!rmedia.includes('gallery-'+rown))rmedia.unshift('gallery-'+rown);
-      allowed.push({actorId:r.id,kind:'reply',target:postId,handles:[a.handle as string],media:rmedia,
+      allowed.push({actorId:r.id,kind:'reply',target:postId,handles:[a.handle as string],media:isFixture(env)&&stableHash(r.id+postId)%2===0?[`gif-${r.handle}`]:[],requiredMedia:false,
         lookup:webMediaReady(env),generate:false});
       speakers.push({id:r.id,name:r.name,handle:r.handle,voice:rvoice,publicBio:r.bio,routine:[r.location,r.mood].join(', '),
-        recentLife:[],goal:String(r.goal).slice(0,140),
+        recentLife:rhistory,goal:String(r.goal).slice(0,140),
         memory:rmem.map(m=>({channel:'public conversation',speaker:m.speaker,summary:m.summary})),
         relationship:{familiarity:(r as Row).familiarity??0,tension:(r as Row).tension??0,affinity:(r as Row).affinity??0,trust:(r as Row).trust??0},
         lore:loreFor(rcard,reference).slice(0,1).map(l=>l.slice(0,200))});
@@ -352,13 +289,10 @@ async function contextFor(env:Env,job:Row,now:number){
     one(db,'SELECT title,lore FROM worlds WHERE id=?',a.world)
   ]);
   const fixtureHistory=life&&isFixture(env)?[life as typeof history[number],...history].slice(0,5):history;
-  const voice=voiceExcerpt([fandomVoice[a.id.startsWith('fandom-')?a.id.slice(7):''],a.voice,
+  const voice=voiceExcerpt([a.voice,
     card.personality.slice(0,400),card.description.slice(0,300)].filter(Boolean).join('\n'),a.name,target?.name);
   const fixtureCaption=kind==='post'&&isFixture(env)?life?.caption:undefined;
-  const media=['gallery-gojo-wave','gallery-gojo-smirk','gallery-frieren-pat','gallery-frieren-stare'];
-  const own=a.id.startsWith('fandom-')?socialFixtureMedia[a.id.slice(7)]:undefined;
-  if(own&&!media.includes('gallery-'+own))media.unshift('gallery-'+own);
-  const allowed:InferenceInput['allowed']=[{actorId:a.id,kind,target:target?.id,handles:target?[target.handle as string]:[],media,
+  const allowed:InferenceInput['allowed']=[{actorId:a.id,kind,target:target?.id,handles:target?[target.handle as string]:[],media:isFixture(env)&&kind==='post'?[`gif-${a.handle}`]:[],requiredMedia:kind==='post',
     lookup:webMediaReady(env),generate:(env.DEPLOYMENT_MODE==='guarded_demo'?kind==='post':kind!=='dm')&&imageGenerationReady(env)}];
   const scenarioText=String(card.scenario??'').trim();
   const input:InferenceInput={kind:job.kind,allowed,context:{
@@ -386,10 +320,8 @@ async function finish(env:Env,job:Row,status:string,error:string|null,delay:numb
 }
 function settleWorld(db:Database,now:number,tick:string|null=null,actor:string|null=null){
   const matching=`l.status='pending' AND (? IS NULL OR l.tick_id=?) AND (? IS NULL OR l.actor_id=?)
-    AND EXISTS(SELECT 1 FROM jobs j WHERE j.subject=l.tick_id AND j.actor_id=l.actor_id AND j.kind='world' AND j.status IN ${settlement})`;
-  const eligible=`EXISTS(SELECT 1 FROM jobs j JOIN actors a ON a.id=l.actor_id
-    JOIN character_cards k ON k.actor_id=a.id WHERE j.kind='world' AND j.subject=l.tick_id
-    AND j.actor_id=l.actor_id AND j.version=a.version AND ${botEligible('a','k')})`;
+    AND EXISTS(SELECT 1 FROM jobs j WHERE j.subject=l.tick_id AND j.kind='world' AND j.status IN ${settlement})`;
+  const eligible=`EXISTS(SELECT 1 FROM actors a JOIN character_cards k ON k.actor_id=a.id WHERE a.id=l.actor_id AND ${botEligible('a','k')})`;
   return [
     sql(db,`UPDATE actor_runtime AS r SET (goal,location)=(
       SELECT l.next_goal,l.location FROM actor_life_events l WHERE l.actor_id=r.actor_id AND l.fictional_at=r.fictional_at AND l.status='pending')
@@ -454,6 +386,15 @@ async function attachBotMedia(env:Env,job:Row,now:number){
 }
 async function commit(env:Env,job:Row,ctx:NonNullable<Awaited<ReturnType<typeof contextFor>>>,result:Awaited<ReturnType<typeof generate>>,now:number){
   const db=env.DB,jid=job.id,lease=job.lease_token,fixture=isFixture(env),{target,life,candidate:a}=ctx;
+  const actions=[] as typeof result.actions;
+  for(const action of result.actions){
+    if(action.mediaIntent){
+      const attachment=await resolveBotMedia(env,action.mediaIntent,action.actorId,now);
+      if(!attachment&&action.type==='post')throw new InferenceError('media_unavailable',60_000);
+      // Reply media is a bonus, never a reason to discard an otherwise good in-character reply.
+      actions.push({...action,media:attachment??undefined,mediaIntent:undefined});
+    }else actions.push(action);
+  }
   const kill="NOT EXISTS(SELECT 1 FROM app_config WHERE key='pause_ai' AND value='1')";
   const sim="NOT EXISTS(SELECT 1 FROM app_config WHERE key='pause_simulation' AND value='1')";
   // Combined auto post: single LLM call produced post + replies. Insert atomically, add 2 ambient, skip wave.
@@ -463,42 +404,48 @@ async function commit(env:Env,job:Row,ctx:NonNullable<Awaited<ReturnType<typeof 
     const base=`EXISTS(SELECT 1 ${botFrom} WHERE a.id=? AND a.version=? AND r.version=?
       AND ${botEligible('a','k')}) AND ${leased} AND ${kill}`;
     const guardParams=[a.id,a.version,(a as Row).runtime_version,jid,lease,now];
+    let worldEventId:string|null=null;
     if(result.event&&life){
       const event=result.event;
-      statements.push(sql(db,`UPDATE actor_life_events SET summary=?,location=?,consequence=?,next_goal=?,status='recorded',origin='model'
-        WHERE id=? AND actor_id=? AND status='pending' AND ${base} AND ${sim}`,event.summary,event.location,event.consequence,event.nextGoal,
-        life.id,a.id,...guardParams),
-      sql(db,`UPDATE actor_runtime SET goal=?,location=? WHERE actor_id=? AND fictional_at=? AND changes()=1`,
-        event.nextGoal,event.location,a.id,life.fictional_at));
+      // One neutral shared moment per tick, then per-participant interpretations.
+      worldEventId=worldEventIdForTick(job.subject);
+      statements.push(sql(db,`INSERT OR IGNORE INTO world_events(id,world,tick_id,summary,fictional_at,created_at,status)
+        SELECT ?,?,?,?,?,?,? WHERE ${base} AND ${sim}`,worldEventId,a.world,job.subject,event.worldEvent.summary,life.fictional_at,now,'active',...guardParams));
+       // Record each participant's private interpretation against the same event.
+       for(const [actorId,lifeEvent] of Object.entries(event.lifeEvents)){
+         const lifeId=actorId===a.id ? life.id : job.subject+':'+a.id+':'+actorId;
+         statements.push(sql(db,`UPDATE actor_life_events SET summary=?,location=?,consequence=?,next_goal=?,status='recorded',origin='model',world_event_id=? WHERE id=? AND actor_id=? AND status='pending' AND ${sim}`,lifeEvent.summary,lifeEvent.location,lifeEvent.consequence,lifeEvent.nextGoal,worldEventId,lifeId,actorId));
+         statements.push(sql(db,`UPDATE actor_runtime SET goal=?,location=? WHERE actor_id=? AND fictional_at<?`,lifeEvent.nextGoal,lifeEvent.location,actorId,life.fictional_at));
+       }
     }
-    const postAction=result.actions.find(x=>x.type==='post'&&x.actorId===a.id);
+    const postAction=actions.find(x=>x.type==='post'&&x.actorId===a.id);
     if(postAction){
-      statements.push(sql(db,`INSERT OR IGNORE INTO posts(id,author,body,kind,parent,root,depth,world,source,created_at,action_key,media_id)
-        SELECT ?,?,?,?,?,?,?,?,?,?,?,(SELECT id FROM media WHERE id=? AND origin='gallery' AND status='approved') WHERE ${base} AND ${sim}
+      statements.push(sql(db,`INSERT OR IGNORE INTO posts(id,author,body,kind,parent,root,depth,world,source,created_at,action_key,media_id,world_event_id)
+        SELECT ?,?,?,?,?,?,?,?,?,?,?,(SELECT id FROM media WHERE id=? AND origin IN ('seed','gallery','commons','giphy','generated','link') AND status='approved'),? WHERE ${base} AND ${sim}
         AND EXISTS(SELECT 1 FROM actor_life_events WHERE id=? AND actor_id=? AND status='recorded')`,
-        postId,a.id,postAction.text,'post',null,null,0,a.world,fixture?'fixture':'simulation',now,job.kind+':'+jid+':'+a.id,postAction.media??null,
-        ...guardParams,life?.id??null,a.id));
+         postId,a.id,postAction.text,'post',null,null,0,a.world,fixture?'fixture':'simulation',now,job.kind+':'+jid+':'+a.id,postAction.media??null,worldEventId,
+         ...guardParams,life?.id??null,a.id));
       statements.push(sql(db,`UPDATE actor_runtime SET last_post_at=? WHERE actor_id=? AND EXISTS(SELECT 1 FROM posts WHERE id=?)`,now,a.id,postId));
       if(postAction.mediaIntent)statements.push(jobInsert(db,{job:id(),kind:'media',owner:null,actor:a.id,subject:postId,target:null,version:1,
         dedupe:'media:'+postId,priority:15,due:now,now,payload:JSON.stringify(postAction.mediaIntent)},'EXISTS(SELECT 1 FROM posts WHERE id=?)',[postId]));
-      statements.push(...await ambientReplies(db,postId,a.world,postAction.text,now));
     }
-    for(const action of result.actions.filter(x=>x.type==='reply')){
+    for(const action of actions.filter(x=>x.type==='reply')){
       const rid=id();
       const replyKey='wave:'+postId+':'+action.actorId;
-      statements.push(sql(db,`INSERT OR IGNORE INTO posts(id,author,body,kind,parent,root,depth,world,source,created_at,action_key,media_id)
-        SELECT ?,?,?,?,?,?,?,?,?,?,?,(SELECT id FROM media WHERE id=? AND origin='gallery' AND status='approved')
+      statements.push(sql(db,`INSERT OR IGNORE INTO posts(id,author,body,kind,parent,root,depth,world,source,created_at,action_key,media_id,world_event_id)
+         SELECT ?,?,?,?,?,?,?,?,?,?,?,(SELECT id FROM media WHERE id=? AND origin IN ('seed','gallery','commons','giphy','generated','link') AND status='approved'),?
         WHERE EXISTS(SELECT 1 FROM actors a JOIN character_cards k ON k.actor_id=a.id WHERE a.id=? AND ${botEligible('a','k')})
         AND ${leased} AND ${kill}
         AND EXISTS(SELECT 1 FROM posts p WHERE p.id=? AND p.revision=1 AND p.status='approved')
         AND NOT EXISTS(SELECT 1 FROM posts prior WHERE prior.parent=? AND prior.author=? AND prior.status='approved')`,
-        rid,action.actorId,action.text,'reply',postId,postId,1,a.world,fixture?'fixture':'simulation',now,replyKey,action.media??null,
-        action.actorId,jid,lease,now,postId,postId,action.actorId));
+         rid,action.actorId,action.text,'reply',postId,postId,1,a.world,fixture?'fixture':'simulation',now,replyKey,action.media??null,worldEventId,
+         action.actorId,jid,lease,now,postId,postId,action.actorId));
       statements.push(sql(db,`UPDATE actor_runtime SET last_reply_at=? WHERE actor_id=? AND EXISTS(SELECT 1 FROM posts WHERE id=?)`,now,action.actorId,rid));
       if(action.mediaIntent)statements.push(jobInsert(db,{job:id(),kind:'media',owner:null,actor:action.actorId,subject:rid,target:null,version:1,
         dedupe:'media:'+rid,priority:15,due:now,now,payload:JSON.stringify(action.mediaIntent)},'EXISTS(SELECT 1 FROM posts WHERE id=?)',[rid]));
       statements.push(observe(db,{actor:action.actorId,source:postId,revision:1,summary:a.name+': '+postAction?.text?.slice(0,120),
         world:a.world,target:a.id,scope:'public',scopeId:a.world,now,guard:'EXISTS(SELECT 1 FROM posts WHERE id=?)',params:[rid]}));
+       if(worldEventId)statements.push(sql(db,"UPDATE memories SET world_event_id=? WHERE source_id=? AND owner=? AND scope='public'",worldEventId,postId,action.actorId));
     }
     const committed=life?`EXISTS(SELECT 1 FROM actor_life_events WHERE id=? AND actor_id=? AND status='recorded')`:`EXISTS(SELECT 1 FROM posts WHERE id=?)`;
     const resultKeys=life?[life.id,a.id]:[postId];
@@ -518,13 +465,14 @@ async function commit(env:Env,job:Row,ctx:NonNullable<Awaited<ReturnType<typeof 
   const guardParams=[a.id,a.version,...(life?[a.runtime_version]:[]),jid,lease,now];
   if(result.event&&life){
     const event=result.event;
-    statements.push(sql(db,`UPDATE actor_life_events SET summary=?,location=?,consequence=?,next_goal=?,status='recorded',origin='model'
-      WHERE id=? AND actor_id=? AND status='pending' AND ${base} AND ${sim}`,event.summary,event.location,event.consequence,event.nextGoal,
+    const ownLife=event.lifeEvents[a.id];
+    if(ownLife)statements.push(sql(db,`UPDATE actor_life_events SET summary=?,location=?,consequence=?,next_goal=?,status='recorded',origin='model'
+      WHERE id=? AND actor_id=? AND status='pending' AND ${base} AND ${sim}`,ownLife.summary,ownLife.location,ownLife.consequence,ownLife.nextGoal,
       life.id,a.id,...guardParams),
     sql(db,`UPDATE actor_runtime SET goal=?,location=? WHERE actor_id=? AND fictional_at=? AND changes()=1`,
-      event.nextGoal,event.location,a.id,life.fictional_at));
+      ownLife.nextGoal,ownLife.location,a.id,life.fictional_at));
   }
-  for(const action of result.actions){
+  for(const action of actions){
     const pid=id();
     written.push(pid);
     if(action.type==='dm'&&target){
@@ -532,7 +480,7 @@ async function commit(env:Env,job:Row,ctx:NonNullable<Awaited<ReturnType<typeof 
         WHERE x.id=? AND x.sequence=? AND x.kind='human_bot' AND x.state='accepted' AND h.status='active' AND h.dm_enabled=1 AND b.dm_enabled=1
         AND u.status='active' AND u.dm_ai_consent_at IS NOT NULL AND x.last_message_id=? AND ${blockPair('h','b')}`;
       statements.push(sql(db,`INSERT OR IGNORE INTO messages(id,conversation_id,sender,body,source,created_at,sequence,action_key,media_id)
-        SELECT ?,x.id,?,?,?,?,x.sequence+1,?,(SELECT id FROM media WHERE id=? AND origin='gallery' AND status='approved') ${live} AND ${base}`,
+        SELECT ?,x.id,?,?,?,?,x.sequence+1,?,(SELECT id FROM media WHERE id=? AND origin IN ('seed','gallery','commons','giphy','generated','link') AND status='approved') ${live} AND ${base}`,
         pid,a.id,action.text,fixture?'fixture':'simulation',now,'dm:'+jid,action.media??null,
         target.actor,a.id,target.id,target.sequence,target.last_message_id,...guardParams));
       statements.push(sql(db,'UPDATE conversations SET sequence=sequence+1,last_message_id=?,updated_at=? WHERE id=? AND EXISTS(SELECT 1 FROM messages WHERE id=?)',pid,now,target.id,pid),
@@ -555,8 +503,8 @@ async function commit(env:Env,job:Row,ctx:NonNullable<Awaited<ReturnType<typeof 
       AND NOT EXISTS(SELECT 1 FROM posts prior WHERE prior.parent=? AND prior.author=? AND prior.status='approved')`:
       `AND ${sim} AND EXISTS(SELECT 1 FROM actor_life_events WHERE id=? AND actor_id=? AND status='recorded')`;
     const params=parent?[a.id,parent.id,parent.revision,parent.id,a.id]:[life?.id??null,a.id];
-    statements.push(sql(db,`INSERT OR IGNORE INTO posts(id,author,body,kind,parent,root,depth,world,source,created_at,action_key,media_id)
-       SELECT ?,?,?,?,?,?,?,?,?,?,?,(SELECT id FROM media WHERE id=? AND origin='gallery' AND status='approved') WHERE ${base} ${extra}`,pid,a.id,action.text,action.type,parent?.id??null,parent?(parent.root??parent.id):null,
+    statements.push(sql(db,`INSERT OR IGNORE INTO posts(id,author,body,kind,parent,root,depth,world,source,created_at,action_key,media_id,world_event_id)
+        SELECT ?,?,?,?,?,?,?,?,?,?,?,(SELECT id FROM media WHERE id=? AND origin IN ('seed','gallery','commons','giphy','generated','link') AND status='approved'),NULL WHERE ${base} ${extra}`,pid,a.id,action.text,action.type,parent?.id??null,parent?(parent.root??parent.id):null,
        parent?parent.depth+1:0,parent?.world??a.world,fixture?'fixture':'simulation',now,job.kind+':'+jid+':'+a.id,action.media??null,...guardParams,...params));
     statements.push(sql(db,`UPDATE actor_runtime SET ${parent?'last_reply_at':'last_post_at'}=? WHERE actor_id=? AND EXISTS(SELECT 1 FROM posts WHERE id=?)`,now,a.id,pid));
     const found='EXISTS(SELECT 1 FROM posts WHERE id=?)';
@@ -573,7 +521,6 @@ async function commit(env:Env,job:Row,ctx:NonNullable<Awaited<ReturnType<typeof 
         WHERE u.id=? AND u.status='active' AND coalesce(json_extract(u.preferences,'$.replyNotifications'),1)=1 AND ${found}`,
         id(),a.id,pid,'simulation-reply:'+pid,now,parent.owner,pid));
     }else{
-      statements.push(...await ambientReplies(db,pid,a.world,action.text,now));
       statements.push(jobInsert(db,{job:id(),kind:'wave',owner:null,actor:null,subject:pid,target:a.id,version:1,
         dedupe:'wave:'+pid,priority:20,due:now+(fixture?1000:90_000+stableHash(pid)%100_000),now},found,[pid]));
     }
@@ -666,7 +613,7 @@ export async function scheduled(env:Env,now=Date.now()){
   const jobs=await all(db,`SELECT id FROM jobs WHERE status IN ('queued','retry','running') AND run_after<=?
     AND attempt<max_attempts AND (lease_until IS NULL OR lease_until<=?) ORDER BY priority DESC,run_after LIMIT 8`,now,now);
   if(!env.JOBS_QUEUE){
-    if(isFixture(env))for(const job of jobs.slice(0,8))await processJob(env,job.id,now);
+    if(isFixture(env)||isLocalNode(env))for(const job of jobs)await processJob(env,job.id,isLocalNode(env)?Date.now():now);
     return;
   }
   const queue=env.JOBS_QUEUE;

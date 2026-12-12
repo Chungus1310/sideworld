@@ -23,7 +23,7 @@ export function MediaTools({value,onChange,onInsert,onBusyChange,locked=false}:{
   const [query,setQuery]=useState(''),[url,setUrl]=useState(''),[alt,setAlt]=useState('');
   const [error,setError]=useState(''),[busy,setBusy]=useState(false);
   const gallery=useData<Attachment[]>(panel==='gif'||panel==='image'?'/media/gallery':null);
-  const choices=(gallery.data??[]).filter(item=>(panel==='gif')===(item.license==='Reaction GIF')&&
+  const choices=(gallery.data??[]).filter(item=>(panel==='gif')===(item.license==='Reaction GIF'||item.license.includes('GIPHY'))&&
     (item.alt+' '+item.credit).toLowerCase().includes(query.trim().toLowerCase()));
   const open=(next:typeof panel)=>{setError('');setQuery('');setPanel(panel===next?null:next);};
   const attach=(item:Attachment)=>{onChange(item);setPanel(null);setQuery('');};

@@ -9,7 +9,7 @@ import {endClerkSession} from './clerk.ts';
 import { ActorRow,Avatar,AvatarPicker,Dialog,Empty,Failure,Loading,More,PageHeader,ReportDialog,relativeTime } from './ui.tsx';
 
 type Fields={handle:string;name:string;bio:string;world:string;avatar:string;tags:string;visibility:string;voice:string;notes:string;adult:boolean;terms:boolean;ai:boolean};
-const blank:Fields={handle:'',name:'',bio:'',world:'commons',avatar:'',tags:'',visibility:'public',voice:'',notes:'',adult:false,terms:false,ai:false};
+const blank:Fields={handle:'',name:'',bio:'',world:'',avatar:'',tags:'',visibility:'public',voice:'',notes:'',adult:false,terms:false,ai:false};
 function PersonaForm({initial,draftKey,step,onChange,onSend,busy,submitLabel}:{initial:Fields;draftKey?:string;step?:number;onChange?:(f:Fields)=>void;
   onSend:(f:Fields)=>void;busy:boolean;submitLabel:string}){
   const [state,set]=useState(initial),worlds=useData<World[]>('/worlds');
@@ -17,7 +17,7 @@ function PersonaForm({initial,draftKey,step,onChange,onSend,busy,submitLabel}:{i
     const next={...state,[key]:value};set(next);onChange?.(next);
     if(draftKey){const {notes,...local}=next;sessionStorage.setItem(draftKey,JSON.stringify(local));}
   };
-  return <form className="form" onSubmit={e=>{e.preventDefault();onSend(state);}}>
+  return <form className="form" onSubmit={e=>{e.preventDefault();onSend({...state,world:state.world||worlds.data?.[0]?.id||''});}}>
     {(step===undefined||step===0)&&<>
       <div className="two-fields"><label>Display name<input required maxLength={40} value={state.name} onChange={e=>change('name',e.target.value)} autoComplete="off"/></label>
         <label>Handle<input required pattern="[a-z0-9_]{3,24}" maxLength={24} value={state.handle} onChange={e=>change('handle',e.target.value.toLowerCase())} autoComplete="off"/></label></div>
@@ -26,8 +26,8 @@ function PersonaForm({initial,draftKey,step,onChange,onSend,busy,submitLabel}:{i
       <div className="identity-preview"><Avatar actor={{name:state.name,handle:state.handle,avatar:state.avatar||null}}/><div><b>{state.name||'Your name'}</b><p className="muted">@{state.handle||'your_handle'}</p>{state.bio&&<p>{state.bio}</p>}</div></div>
     </>}
     {(step===undefined||step===1)&&<>
-      <div className="two-fields"><label>World<select value={state.world} onChange={e=>change('world',e.target.value)}>
-        {worlds.data?.map(w=><option key={w.id} value={w.id}>{w.title}</option>)??<option value="commons">The Commons</option>}</select></label>
+      <div className="two-fields"><label>World<select value={state.world||worlds.data?.[0]?.id||''} onChange={e=>change('world',e.target.value)}>
+        {worlds.data?.map(w=><option key={w.id} value={w.id}>{w.title}</option>)??<option value="">Loading worlds…</option>}</select></label>
         <label>Profile visibility<select value={state.visibility} onChange={e=>change('visibility',e.target.value)}><option value="public">Public</option><option value="unlisted">Unlisted</option><option value="private">Private</option></select></label></div>
       <label>Interests <span className="muted">Separate with commas.</span><input value={state.tags} maxLength={150} onChange={e=>change('tags',e.target.value)}/></label>
       <label>Voice hints <span className="muted">Optional</span><textarea rows={2} value={state.voice} maxLength={240} onChange={e=>change('voice',e.target.value)}/></label>

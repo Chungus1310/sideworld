@@ -72,6 +72,7 @@ social.post('/posts',async c=>{
   const value=media&&(data.body==null||data.body==='')?'':content(data.body,LIMITS.post,'Post');
   if(parent&&quote)fail(422,'post_kind','Choose a reply or a quote.');
   const source=parent||quote, kind=parent?'reply':quote?'quote':'post';
+  if(!parent&&!media)fail(422,'media_required','Add a GIF or image to your post. Replies can be text-only.');
   const world=typeof data.world==='string'&&data.world?text(data.world,40,'World'):actor.world;
   const wanted=enumOf(data.visibility,['public','unlisted','private'] as const,actor.visibility);
   const result=await withDuplicate(c,'post',{value,parent,quote,world,wanted,...(media?{media}:{})},async (pid,k,sig)=>{
@@ -245,7 +246,7 @@ social.get('/discover',async c=>{
   if(world){filters.push('a.world=?');params.push(text(world,40,'World'));}
   if(filter!=='all'){filters.push('a.kind=?');params.push(filter);}
   if(c.req.query('fandom')==='1')filters.push("a.id NOT LIKE 'seed-%'");
-  if(c.req.query('cast')==='1')filters.push("a.id LIKE 'fandom-%'");
+  if(c.req.query('cast')==='1')filters.push("a.id LIKE 'cast-%'");
   if(selected)filters.push(downloadable('a','k'));
   return paged(c,await actorList(c,filters.join(' AND '),params,pageLimit+1),pageLimit,actorDto);
 });

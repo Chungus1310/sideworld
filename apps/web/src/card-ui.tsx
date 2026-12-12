@@ -33,8 +33,13 @@ export async function downloadCard(path:string,format:'png'|'json'){
   if(format==='json'){save(new Blob([JSON.stringify(e.card,null,2)],{type:'application/json'}),filename+'.json');return;}
   let raw:ArrayBuffer|null=null;
   if(e.avatar&&!remoteAvatarUrl(e.avatar)){
-    const response=await fetch(endpoint+'/media/'+encodeURIComponent(e.avatar));
-    if(response.ok&&response.headers.get('content-type')?.includes('image/png'))raw=await response.arrayBuffer();
+    try{
+      // GIF records redirect to their attributed provider. Do not follow that
+      // redirect through connect-src; a generated local PNG cover is enough
+      // for the card container and avoids a cross-origin credential leak.
+      const response=await fetch(endpoint+'/media/'+encodeURIComponent(e.avatar),{redirect:'error'});
+      if(response.ok&&response.headers.get('content-type')?.includes('image/png'))raw=await response.arrayBuffer();
+    }catch{/* Remote or unavailable art uses the generated cover below. */}
   }
   if(!raw){
     const canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;

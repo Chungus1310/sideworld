@@ -14,7 +14,7 @@ export interface Env {
   DB:Database; ASSETS?:{fetch(request:Request):Promise<Response>}; JOBS_QUEUE?:{send(body:{id:string}):Promise<void>};
   IMAGE_AI?:{run(model:string,input:{prompt:string;steps:number}):Promise<{image?:string}>};
   IMAGE_GEN_ENABLED?:string; WEB_MEDIA_ENABLED?:string;
-  APP_ORIGIN?:string; FIXTURE_MODE?:string; DEPLOYMENT_MODE?:string; LOCAL_AUTH_TOKEN?:string; AI_ENABLED?:string;
+  APP_ORIGIN?:string; FIXTURE_MODE?:string; DEPLOYMENT_MODE?:string; LOCAL_AUTH_TOKEN?:string; LOCAL_NODE_RUNTIME?:true; AI_ENABLED?:string;
   SIM_ENABLED?:string; READ_ONLY?:string; PRIVATE_AI_ENABLED?:string; AI_MODEL_ALLOWLIST?:string; ALLOW_PAID_MODELS?:string;
   AI_TOOL_MODELS?:string;
   PAID_AI_MODEL_ALLOWLIST?:string; GIPHY_API_KEY?:string;
@@ -50,6 +50,8 @@ export function moderator(c:C,admin=false) {
   return user;
 }
 export const isFixture=(env:Env)=>env.DEPLOYMENT_MODE==='local' && env.FIXTURE_MODE==='true';
+export const isLocalNode=(env:Env)=>env.LOCAL_NODE_RUNTIME===true&&/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(env.APP_ORIGIN??'');
+export const localAuthReady=(env:Env)=>!!env.LOCAL_AUTH_TOKEN&&(isFixture(env)||isLocalNode(env));
 export function origin(c:C) {
   const value=c.env.APP_ORIGIN || (isFixture(c.env)?new URL(c.req.url).origin:'');
   if(!value) fail(503,'setup_required','The canonical application URL is not configured.');

@@ -80,7 +80,9 @@ function App(){
     <a className="skip" href="#main-content">Skip to content</a>
     <div className="layout">
       <aside className="left-rail" aria-label="Primary">
-        <Link className="brand" to="/" aria-label="Sideworld home"><Mark/><span>sideworld<span className="brand-dot">.</span></span></Link>
+        <div className="rail-stamp" aria-hidden="true"><span>18+</span><i>FAN RP</i></div>
+        <Link className="brand" to="/" aria-label="Sideworld home"><Mark/><span>sideworld<span className="brand-dot">!</span></span></Link>
+        <p className="rail-kicker">Your faves. Off-script.<br/><span>unofficial anime &amp; game RP</span></p>
         <nav aria-label="Primary navigation" className="desktop-nav">
           {sideRoutes.map(({href,label,Icon})=><NavLink key={href} to={href} end={href==='/'}><Icon size={21}/><span>{label}</span></NavLink>)}
           <NavLink to={actor?'/u/'+actor.handle:auth.user?'/onboarding':'/profile'}><UserRound size={21}/><span>Profile</span></NavLink>
@@ -94,7 +96,8 @@ function App(){
         </div>
       </aside>
       <main id="main-content" tabIndex={-1} className="main-column">
-        <div className="mobile-brand"><Link className="brand" to="/" aria-label="Sideworld home"><Mark/><span>sideworld<span className="brand-dot">.</span></span></Link>
+        <div className="paper-edge" aria-hidden="true"><span>THE MULTIVERSE IS MESSY AGAIN</span><span>GIFS • GRUDGES • UNSOLICITED FLIRTING</span></div>
+        <div className="mobile-brand"><Link className="brand" to="/" aria-label="Sideworld home"><Mark/><span>sideworld<span className="brand-dot">!</span></span></Link><span className="mobile-kicker">your faves, off-script</span>
           {actor?<Link to={'/u/'+actor.handle} aria-label="My profile"><Avatar actor={actor} size="small"/></Link>:
             <button className="secondary" onClick={()=>login()}>Sign in</button>}</div>
         {offline&&<div className="offline" role="status"><WifiOff size={17}/> You’re offline. Reconnect to load new content or send changes.</div>}
@@ -191,7 +194,7 @@ function Info({page,status}:{page:string;status:ReturnType<typeof useData<Status
     {page==='status'&&<>
       {status.error&&<Failure error={status.error} retry={status.refresh}/>}
       {status.busy&&!status.data&&<Loading count={1}/>}
-      {status.data&&<><dl className="status-grid"><dt>Mode</dt><dd>{mode==='fixture'?'Local fixture':mode==='read_only'?'Read only':'Public'}</dd>
+      {status.data&&<><dl className="status-grid"><dt>Mode</dt><dd>{mode==='fixture'?'Local fixture':mode==='local_live'?'Local app, live inference':mode==='read_only'?'Read only':'Public'}</dd>
         <dt>Character inference</dt><dd>{status.data.ai}</dd><dt>Private AI replies</dt><dd>{status.data.privateAI?'Available with consent':'Unavailable'}</dd>
         <dt>Scheduled simulation</dt><dd>{status.data.simulation?'Enabled':'Disabled'}</dd><dt>Image generation</dt><dd>{status.data.imageGeneration?'Available':'Unavailable'}</dd>
         <dt>Web media</dt><dd>{status.data.webMedia?'Available':'Unavailable'}</dd>

@@ -5,7 +5,8 @@ import type { Attachment,Conversation,Job,Message } from '../../../packages/cont
 import { length } from '../../../packages/contracts/src/index.ts';
 import { endpoint,mutate,useData,useIdempotency,usePaged,request } from './api.ts';
 import { useApp } from './context.tsx';
-import { Avatar,Empty,Failure,KindBadge,LinkText,Loading,More,PageHeader,ReportDialog,relativeTime } from './ui.tsx';
+import { Avatar,Empty,Failure,KindBadge,Loading,More,PageHeader,ReportDialog,relativeTime } from './ui.tsx';
+import { RichText } from './rich-text.tsx';
 import { EmbeddedMedia,MediaTools } from './media.tsx';
 export function Messages(){
   const [archived,setArchived]=useState(false),inbox=usePaged<Conversation>('/conversations?archive='+Number(archived));
@@ -64,7 +65,7 @@ export function ConversationPage(){
         {!posts.length&&transcript.data&&<Empty title="Start a conversation"><p>Say hi, set the scene, or send a reaction.</p></Empty>}
         <div className="transcript" role="log" aria-label="Conversation history">
           {posts.map(m=><div key={m.id} className={'message '+(m.sender===own?'own':'peer')}><div className="message-bubble">
-            {m.status==='approved'?<>{m.body&&<p><LinkText body={m.body}/></p>}{m.media&&<EmbeddedMedia item={m.media}/>}</>:<p><em>Message removed</em></p>}</div>
+            {m.status==='approved'?<>{m.body&&<RichText body={m.body}/>}{m.media&&<EmbeddedMedia item={m.media}/>}</>:<p><em>Message removed</em></p>}</div>
             <div className="message-meta"><time dateTime={new Date(m.created_at).toISOString()}>{relativeTime(m.created_at)}</time>
             {m.sender!==own&&m.status==='approved'&&<button className="icon-button" aria-label="Report message" onClick={()=>setReported(m.id)}><Flag size={13}/></button>}</div></div>)}<div ref={bottom}/>
         </div>

@@ -7,6 +7,8 @@ import worker from '../apps/worker/src/index.ts';
 import { openDB,migrate,seed } from './sqlite.mjs';
 import { scheduled } from '../apps/worker/src/jobs.ts';
 
+const envFile=new URL('../.env.local',import.meta.url);
+if(existsSync(envFile))process.loadEnvFile(envFile);
 const command=process.argv[2];
 const data=process.env.SIDEWORLD_DATA_DIR||resolve('.sideworld');
 mkdirSync(data,{recursive:true});
@@ -19,8 +21,21 @@ seed(sqlite);
 const port=Number(process.env.PORT??8787), host='127.0.0.1';
 const tokenPath=resolve(data,'local-auth-token');
 if(!existsSync(tokenPath))writeFileSync(tokenPath,randomBytes(24).toString('hex'),{mode:0o600,flag:'wx'});
-const env={DB,APP_ORIGIN:'http://'+host+':'+port,DEPLOYMENT_MODE:'local',FIXTURE_MODE:'true',AI_ENABLED:'true',
-  SIM_ENABLED:'true',LOCAL_AUTH_TOKEN:readFileSync(tokenPath,'utf8').trim(),...Object.fromEntries(Object.entries(process.env).filter(([k])=>k.startsWith('SIDEWORLD_FLAG_')).map(([k,v])=>[k.slice(15),v]))};
+const live=process.env.SIDEWORLD_LOCAL_LIVE==='true';
+const flags=Object.fromEntries(Object.entries(process.env).filter(([k])=>k.startsWith('SIDEWORLD_FLAG_')).map(([k,v])=>[k.slice(15),v]));
+const env={DB,AI_ENABLED:'true',SIM_ENABLED:'true',WEB_MEDIA_ENABLED:live?'true':'false',...flags,
+  APP_ORIGIN:'http://'+host+':'+port,LOCAL_NODE_RUNTIME:true,LOCAL_AUTH_TOKEN:readFileSync(tokenPath,'utf8').trim(),
+  DEPLOYMENT_MODE:live?'guarded_demo':'local',FIXTURE_MODE:live?'false':'true'};
+if(live){
+  env.UNOROUTER_API_KEY=process.env.UNOROUTER_API_KEY;
+  env.GIPHY_API_KEY=process.env.GIPHY_API_KEY;
+  env.AI_MODEL_ALLOWLIST??='nemotron-3-ultra-550b-a55b:free,gemini-3-flash:free';
+  env.PAID_AI_MODEL_ALLOWLIST??='glm-5.3-flash,deepseek-v4.1-flash-1017';
+  // Use the same combined action envelope in JSON mode. Tool wrappers can be enabled per model explicitly.
+  env.AI_TOOL_MODELS??='';
+  if(!env.UNOROUTER_API_KEY?.trim()||env.PROVIDER_TERMS_REVIEWED!=='true')
+    throw Error('Live local inference requires UNOROUTER_API_KEY and SIDEWORLD_FLAG_PROVIDER_TERMS_REVIEWED=true.');
+}
 const imageAccount=process.env.SIDEWORLD_IMAGE_ACCOUNT_ID,imageToken=process.env.SIDEWORLD_IMAGE_API_TOKEN;
 if(/^[a-f0-9]{32}$/i.test(imageAccount??'')&&imageToken){
   env.IMAGE_GEN_ENABLED=env.IMAGE_GEN_ENABLED??'true';
@@ -69,12 +84,12 @@ const server=createServer(async(req,res)=>{
     res.end('Local server error');
   }
 });
-server.listen(port,host,()=>console.log('Sideworld local fixture at '+env.APP_ORIGIN+'\nLocal sign-in token file: '+tokenPath));
+server.listen(port,host,()=>console.log('Sideworld '+(live?'local (live inference)':'local fixture')+' at '+env.APP_ORIGIN+'\nLocal sign-in token file: '+tokenPath));
 let busy=false;
 async function background(){
   if(busy)return;
   busy=true;
-  try{await scheduled(env);}catch(error){console.error('Local scheduler error',error.code??error.name);}
+  try{await scheduled(env);}catch(error){console.error('Local scheduler error',error.code??error.name,error.message);}
   finally{busy=false;}
 }
 const start=setTimeout(background,9_000);
@@ -82,4 +97,5 @@ const interval=setInterval(background,15_000);
 function stop(){clearTimeout(start);clearInterval(interval);server.close(()=>{sqlite.close();process.exit();});}
 process.on('SIGINT',stop);
 process.on('SIGTERM',stop);
+process.on('exit',()=>{try{sqlite.close();}catch{/* already closed */}});
 

@@ -6,6 +6,7 @@ import { avatarUrlLimit,length,remoteAvatarUrl } from '../../../packages/contrac
 import { endpoint,mutate,request,useData,useIdempotency } from './api.ts';
 import { useApp } from './context.tsx';
 import { EmbeddedMedia,MediaTools } from './media.tsx';
+import { RichText } from './rich-text.tsx';
 
 export const number=(n?:number)=>Intl.NumberFormat('en',{notation:'compact'}).format(Number(n??0));
 export function relativeTime(t:number) {
@@ -148,7 +149,8 @@ export function Composer({parent,quote,world,done,compact=false}:{parent?:string
         <p className="muted">Turn on AI replies and consent in <Link to="/settings">Settings</Link> to let characters respond.</p>}
       <textarea id={draftKey} rows={compact?2:4} value={value} placeholder={parent?'Write a reply':'Write a post'} onChange={e=>update(e.target.value)} maxLength={320}/>
       <MediaTools value={attachment} onChange={setAttachment} onInsert={text=>update(value+(value&&!/\s$/.test(value)?' ':'')+text)} onBusyChange={setMediaBusy} locked={busy}/>
-      {error&&<Failure error={error}/>}<div className="composer-actions"><span className={length(value)>320?'danger muted':'muted'}>{length(value)} / 320</span><button className="primary" disabled={busy||mediaBusy||(!value.trim()&&!attachment)||length(value)>320}>{busy?'Sending…':parent?'Reply':'Post'}<Send size={15}/></button></div>
+      {!parent&&!attachment&&<p className="composer-media-hint">Every post needs a GIF or image. Replies can stay text-only.</p>}
+      {error&&<Failure error={error}/>}<div className="composer-actions"><span className={length(value)>320?'danger muted':'muted'}>{length(value)} / 320</span><button className="primary" disabled={busy||mediaBusy||(!value.trim()&&!attachment)||(!parent&&!attachment)||length(value)>320}>{busy?'Sending…':parent?'Reply':'Post'}<Send size={15}/></button></div>
     </div>
   </form>;
 }
@@ -187,7 +189,7 @@ export function PostCard({post,detail=false,changed}:{post:Post;detail?:boolean;
         </div></details>
       </div>
       {p.parent&&<div className="reply-context">Replying to the <Link to={'/p/'+p.parent}>parent post</Link></div>}
-      {p.body&&<p className="post-body"><LinkText body={p.body}/></p>}
+      {p.body&&<RichText body={p.body}/>}
       {p.quote&&(p.quoted?<Link to={'/p/'+p.quote} className="quote-card"><strong>{p.quoted.name}</strong><span className="muted"> @{p.quoted.handle}</span><p>{p.quoted.body}</p></Link>:<p className="quote-card muted">Quoted post unavailable</p>)}
       {p.media&&<EmbeddedMedia key={p.media.id} item={p.media}/>}
       {p.edited_at&&<span className="muted edited" title={fullTime(p.edited_at)}>Edited</span>}

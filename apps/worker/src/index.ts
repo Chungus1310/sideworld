@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { admin } from './admin.ts';
 import { auth,configuredProviders,loadViewer,me,mutationGuard } from './auth.ts';
 import { characters,publicCard } from './characters.ts';
-import { fail,HttpError,id,isFixture,jsonify,one,run,type Binding,type Env } from './base.ts';
+import { fail,HttpError,id,isFixture,isLocalNode,jsonify,one,run,type Binding,type Env } from './base.ts';
 import { inferenceReady,privateReady } from './inference.ts';
 import { jobRoutes,processJob,scheduled } from './jobs.ts';
 import { messages } from './messages.ts';
@@ -42,7 +42,7 @@ v1.get('/status',async c=>{
     one(db,"SELECT model,created_at FROM inference_runs WHERE status='succeeded' AND model<>'sideworld-fixture' AND role<>'dm_writer' ORDER BY created_at DESC LIMIT 1"),
     one(db,"SELECT value FROM app_config WHERE key='pause_ai'")
   ]);
-  return jsonify(c,{mode:fixture?'fixture':env.READ_ONLY==='true'?'read_only':'public',providers:configuredProviders(env),
+  return jsonify(c,{mode:fixture?'fixture':env.READ_ONLY==='true'?'read_only':isLocalNode(env)?'local_live':'public',providers:configuredProviders(env),
     ai:paused?.value==='1'?'paused':inferenceReady(env,fixture)?fixture?'fixture':'available':'unavailable',
     privateAI:inferenceReady(env,fixture)&&privateReady(env,fixture)&&paused?.value!=='1',simulation:env.SIM_ENABLED==='true',
     imageGeneration:imageGenerationReady(env),webMedia:webMediaReady(env),

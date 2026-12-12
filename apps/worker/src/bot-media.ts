@@ -1,7 +1,7 @@
 import { remoteAvatarUrl } from '../../../packages/contracts/src/index.ts';
 import { assess } from '../../../packages/contracts/src/policy.ts';
 import type { MediaIntent } from '../../../packages/sim-core/src/index.ts';
-import { bounded,id,one,rate,sql,type Env } from './base.ts';
+import { bounded,id,isFixture,one,rate,sql,type Env } from './base.ts';
 import { commonsAssetUrl,giphyAssetUrl,imageGenerationReady,webMediaReady } from './media.ts';
 
 const DAY=86_400_000;
@@ -22,13 +22,28 @@ type GiphyItem={type?:unknown;id?:unknown;title?:unknown;rating?:unknown;is_stic
 async function findGiphy(env:Env,intent:{kind:string;query:string},now:number){
   const key=env.GIPHY_API_KEY;
   if(!key)return null;
-  const query=intent.query.toLowerCase();
-  const cacheKey='gif:'+query;
+  // GIPHY search is strict: extra adjectives easily produce zero results, so
+  // retry with progressively simpler queries (full query, first noun pair,
+  // first word) and keep the first hit — the character name carries identity.
+  const words=intent.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const candidates=[intent.query.toLowerCase()];
+  if(words.length>2)candidates.push(words[0]+' '+words[1]);
+  if(words.length>1)candidates.push(words[0]);
+  for(const query of candidates){
+    const found=await giphyLookup(env,intent,query,now);
+    if(found)return found;
+  }
+  return null;
+}
+async function giphyLookup(env:Env,intent:{kind:string;query:string},query:string,now:number){
+  const key=env.GIPHY_API_KEY;
+  if(!key)return null;
+  const cacheKey='giphy:gif:'+query;
   const cached=await one<{media_id:string|null}>(env.DB,`SELECT c.media_id FROM media_lookup_cache c LEFT JOIN media m ON m.id=c.media_id
     WHERE c.key=? AND c.expires_at>? AND (c.media_id IS NULL OR m.status='approved')`,cacheKey,now);
   if(cached?.media_id)return cached.media_id;
   await rate(env.DB,'bot-giphy:global',24,DAY,now);
-  const params=new URLSearchParams({api_key:key,q:intent.query,limit:'8',rating:'pg-13',lang:'en'});
+  const params=new URLSearchParams({api_key:key,q:query,limit:'8',rating:'pg-13',lang:'en'});
   const response=await fetch('https://api.giphy.com/v1/gifs/search?'+params,{redirect:'error',signal:AbortSignal.timeout(8000),
     headers:{Accept:'application/json','User-Agent':'Sideworld/0.1'}});
   if(!response.ok)throw Error('GIF search unavailable');
@@ -64,7 +79,7 @@ async function findGiphy(env:Env,intent:{kind:string;query:string},now:number){
 }
 
 async function findCommons(env:Env,intent:MediaIntent,now:number){
-  const gif=intent.kind==='gif', key=(gif?'gif:':'image:')+intent.query.toLowerCase();
+  const gif=intent.kind==='gif', key='commons:'+(gif?'gif:':'image:')+intent.query.toLowerCase();
   const cached=await one<{media_id:string|null}>(env.DB,`SELECT c.media_id FROM media_lookup_cache c LEFT JOIN media m ON m.id=c.media_id
     WHERE c.key=? AND c.expires_at>? AND (c.media_id IS NULL OR m.status='approved')`,key,now);
   if(cached?.media_id)return cached.media_id;
@@ -148,7 +163,8 @@ export async function resolveBotMedia(env:Env,intent:MediaIntent,actor:string,no
   }
   if(still)return still;
   if(intent.kind==='custom'&&intent.description&&imageGenerationReady(env))return generateBotImage(env,intent.description,actor,now);
-  if(intent.kind==='image'||intent.kind==='gif')return galleryFallback(env,intent,actor);
+  // Keep fixture fallback deterministic, but an unrelated gallery GIF is not a successful live lookup.
+  if(isFixture(env)&&(intent.kind==='image'||intent.kind==='gif'))return galleryFallback(env,intent,actor);
   return null;
 }
 

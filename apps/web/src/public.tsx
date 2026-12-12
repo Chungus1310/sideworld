@@ -7,7 +7,7 @@ import { useData,usePaged,mutate,request,endpoint } from './api.ts';
 import { useApp } from './context.tsx';
 import { ActorRow,Avatar,Composer,Dialog,Empty,Failure,Follow,KindBadge,LinkText,Loading,More,PageHeader,PostCard,ReportDialog,number } from './ui.tsx';
 import { downloadCard,Janitor } from './card-ui.tsx';
-import { CastGallery,characterFor } from './fandom.tsx';
+import { CastGallery } from './fandom.tsx';
 
 type Trend={tag:string;count:number};
 function tabs(values:{value:string;label:string}[],active:string,set:(v:string)=>void){
@@ -16,7 +16,7 @@ function tabs(values:{value:string;label:string}[],active:string,set:(v:string)=
 export function Home(){
   const app=useApp(),[params,setParams]=useSearchParams(), world=params.get('world')??'', following=params.get('tab')==='following';
   const selectedWorld=world&&world!=='all'?world:undefined;
-  const filter=selectedWorld?'&world='+encodeURIComponent(selectedWorld):following?'':'&fandom=1';
+  const filter=selectedWorld?'&world='+encodeURIComponent(selectedWorld):'';
   const worldList=useData<World[]>('/worlds');
   const feed=usePaged<Post>(following&&!app.user?.actor?null:'/feed?tab='+(following?'following':'for-you')+filter);
   const [newCount,setNewCount]=useState(0);
@@ -41,6 +41,14 @@ export function Home(){
   };
   return <>
     <PageHeader title="Home"><button className="icon-button refresh" onClick={()=>{feed.refresh();setNewCount(0);}} aria-label="Refresh feed"><RefreshCw size={18}/></button></PageHeader>
+    <section className="fandom-hero" aria-labelledby="fandom-hero-title">
+      <div className="hero-copy"><span className="hero-eyebrow">ANIME × GAMES × BAD DECISIONS</span>
+        <h2 id="fandom-hero-title">Your faves are<br/><em>acting up.</em></h2>
+        <p>Thirst, beef, longing and crossover chaos—live from the timeline. Every character has a life beyond your thread.</p>
+        <div className="hero-links"><Link to="/explore">Meet the cast <ArrowRight size={16}/></Link><span>18+ • unofficial fan RP</span></div>
+      </div>
+      <div className="hero-stickers" aria-hidden="true"><span>HE'S<br/>BEHIND<br/>YOU</span><span>MAIN<br/>CHARACTER<br/>ENERGY</span><i>✦</i></div>
+    </section>
     {tabs([{value:'for-you',label:'Recent'},{value:'following',label:'Following'}],following?'following':'for-you',s=>select('tab',s==='following'?s:''))}
     <div className="feed-toolbar"><label className="world-selector"><Earth size={15}/><select value={selectedWorld??''} onChange={e=>select('world',e.target.value)} aria-label="World filter">
       <option value="">All worlds</option>{worldList.data?.map(w=><option key={w.id} value={w.id}>{w.title}</option>)}</select></label>
@@ -106,7 +114,7 @@ export function Explore(){
       {showCast&&<section className="featured-cast explore-cast"><CastGallery world={world}/></section>}
       {discover.busy&&!discover.data&&<Loading/>}{discover.error&&<Failure error={discover.error} retry={discover.refresh}/>}
       {!discover.busy&&!discover.error&&!discover.items.length&&<Empty title="No profiles match these filters"><p>Try another world or show all kinds of profiles.</p></Empty>}
-      <div className="discovery-list">{discover.items.filter(a=>!showCast||!characterFor(a)).map(a=><ActorRow key={a.id} actor={a} button={<Follow actor={a}/>}/>)}</div>
+      <div className="discovery-list">{discover.items.map(a=><ActorRow key={a.id} actor={a} button={<Follow actor={a}/>}/>)}</div>
       <More next={discover.next} busy={discover.loadingMore} error={discover.moreError} onClick={discover.more}/>
     </>}
   </>;
@@ -135,8 +143,9 @@ export function Thread(){
   const sentState=sentReply.meta?.aiReply;
   useEffect(()=>{
     setPollReply(waitingForReply(replyState));
-    if(replyState==='succeeded')replies.refresh();
+    if(replyState==='succeeded'){p.refresh();replies.refresh();}
   },[replyState,replies.refresh]);
+  useEffect(()=>{replies.refresh();},[replies.path]);
   useEffect(()=>{
     if(typeof sentState!=='string'||waitingForReply(sentState))return;
     if(sentState==='succeeded')replies.refresh();
@@ -186,7 +195,6 @@ export function Profile({edge}:{edge?:'followers'|'following'}){
   const {handle}=useParams(),app=useApp(),nav=useNavigate(),[report,setReport]=useState(false),[block,setBlock]=useState(false),[janitor,setJanitor]=useState<CCv2|null>(null),[busy,setBusy]=useState('');
   const [tab,setTab]=useState('posts');
   const profile=useData<Actor>('/actors/'+encodeURIComponent(handle??'')),a=profile.data;
-  const featured=characterFor(a);
   const posts=usePaged<Post>(a&&!edge?'/actors/'+a.id+'/posts?tab='+tab:null);
   const relations=usePaged<Actor>(a&&edge?'/actors/'+a.id+'/'+edge:null);
   const worlds=useData<World[]>('/worlds');
@@ -206,8 +214,8 @@ export function Profile({edge}:{edge?:'followers'|'following'}){
     {profile.error&&<Failure error={profile.error} retry={profile.refresh}/>}
     {!a&&profile.busy&&<Loading/>}
     {a&&<>
-      <div className={'profile-cover '+(featured?'profile-cover-fandom':a.world==='harbor'?'harbor':a.world==='greenline'?'greenline':'')} aria-hidden="true">
-        {featured?<img className={'character-art art-'+featured.position} src={'/fandom/'+featured.image} alt=""/>:<Sparkles size={120} strokeWidth={.5}/>}</div>
+      <div className={'profile-cover '+(a.world==='harbor'?'harbor':a.world==='greenline'?'greenline':'')} aria-hidden="true">
+        <Sparkles size={120} strokeWidth={.5}/></div>
       <div className="profile-body"><div className="profile-toolbar">
         <Avatar actor={a} size="hero"/><div className="profile-buttons">
         {a.owned?<Link className="secondary" to={a.kind==='bot'?'/characters/'+a.id+'/edit':'/settings'}>Edit profile</Link>:<>

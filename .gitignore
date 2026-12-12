@@ -16,3 +16,5 @@ coverage/
 /Sideworld-Timeline.zip
 /sideworld.zip
 
+.artifacts/
+tests/__pycache__/

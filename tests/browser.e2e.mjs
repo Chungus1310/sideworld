@@ -60,7 +60,9 @@ test('Chromium: public pages, member pages, card export, onboarding, posting and
   const temp=mkdtempSync(join(tmpdir(),'sideworld-browser-')),dbpath=process.env.SIDEWORLD_E2E_DATA??join(temp,'data');
   const children=[];
   if(!process.env.SIDEWORLD_E2E_SERVER)children.push(launch(process.execPath,['--experimental-transform-types','scripts/local.mjs'],{
-    env:{...process.env,PORT:new URL(serverOrigin).port,SIDEWORLD_DATA_DIR:dbpath,SIDEWORLD_FLAG_SIM_ENABLED:'false'}
+    env:{...process.env,PORT:new URL(serverOrigin).port,SIDEWORLD_DATA_DIR:dbpath,SIDEWORLD_LOCAL_LIVE:'false',
+       SIDEWORLD_FLAG_SIM_ENABLED:'false',SIDEWORLD_FLAG_WEB_MEDIA_ENABLED:'false',SIDEWORLD_FLAG_IMAGE_GEN_ENABLED:'false',
+       SIDEWORLD_IMAGE_ACCOUNT_ID:'',SIDEWORLD_IMAGE_API_TOKEN:''}
   }));
   if(!process.env.SIDEWORLD_E2E_DEBUG){
     const executable=chromeCandidates.find(x=>existsSync(x));
@@ -87,9 +89,9 @@ test('Chromium: public pages, member pages, card export, onboarding, posting and
   await waitFor('the first six posts',()=>browser.evaluate('document.querySelectorAll("main article.post").length===6'));
   assert.equal(await browser.exists('main .cast-grid'),false);
   assert.equal(await browser.evaluate('document.querySelector("main h1")?.textContent'), 'Home');
-  await waitFor('Gojo GIF',()=>browser.evaluate('Array.from(document.images).some(i=>i.alt.includes("grinning and waving") && i.complete && i.naturalWidth>0)'));
+  assert.equal(await browser.exists('main article img[alt*="reaction GIF"]'),false);
   assert.equal(await browser.evaluate('document.documentElement.scrollWidth===document.documentElement.clientWidth'),true);
-  await browser.click('main a[href="/p/scene-gojo"]');
+  await browser.click('main a[href="/p/chunin-noodle-audit"]');
   await waitFor('public replies',()=>browser.evaluate('document.querySelector("main h1")?.textContent==="Conversation" && document.querySelectorAll("main article.post").length>=6'));
   assert.equal(await browser.exists('main .post-body .rp-action'),false);
   for(const [path,title] of [

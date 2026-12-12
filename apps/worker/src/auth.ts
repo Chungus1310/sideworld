@@ -3,7 +3,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { isHandle, remoteAvatarUrl, safeReturn, termsVersion, type Identity } from '../../../packages/contracts/src/index.ts';
 import { actorCols,actorDto,jobInsert } from './access.ts';
 import { clerkConfig,clerkSubject } from './clerk.ts';
-import { all, body, bounded, digest, enumOf, equal, fail, hmac, id, integer, isFixture, jsonify, one, origin, rate, run, safe, session, sql, text, token, viewer, withDuplicate, saveKey, type Binding, type C, type Env } from './base.ts';
+import { all, body, bounded, digest, enumOf, equal, fail, hmac, id, integer, localAuthReady, jsonify, one, origin, rate, run, safe, session, sql, text, token, viewer, withDuplicate, saveKey, type Binding, type C, type Env } from './base.ts';
 const ttl=7*86_400_000, fresh=15*60_000;
 const sessionCookie=(c:C)=>new URL(c.req.url).protocol==='https:'?'__Host-sideworld_session':'sideworld_local_session';
 const stateCookie=(c:C)=>new URL(c.req.url).protocol==='https:'?'__Host-sideworld_state':'sideworld_local_state';
@@ -43,7 +43,7 @@ export function mutationGuard(c:C,allowReadOnly=false){
 const provider=(p:string):Provider=>enumOf(p,['discord','github'] as const);
 async function edgeRate(c:C,action:string){
   const addr=c.req.header('CF-Connecting-IP')??'local';
-  const secret=c.env.IP_HASH_SECRET??c.env.AUTH_STATE_SECRET??(isFixture(c.env)?'fixture-only':undefined);
+  const secret=c.env.IP_HASH_SECRET??c.env.AUTH_STATE_SECRET??(localAuthReady(c.env)?c.env.LOCAL_AUTH_TOKEN:undefined);
   if(!secret)fail(503,'setup_required','Authentication is temporarily unavailable.');
   await rate(c.env.DB,action+':'+await hmac(secret!,addr+':'+Math.floor(Date.now()/86_400_000)),20,60_000);
 }
@@ -70,7 +70,7 @@ async function externalJson(url:string,options:RequestInit){
   } catch { return fail(502,'oauth_provider','The sign-in provider could not complete the request. Start sign-in again.'); }
 }
 export const auth=new Hono<Binding>();
-auth.get('/session',c=>jsonify(c,{user:viewer(c),providers:configuredProviders(c.env),clerk:clerkConfig(c.env),local:isFixture(c.env)&&!!c.env.LOCAL_AUTH_TOKEN}));
+auth.get('/session',c=>jsonify(c,{user:viewer(c),providers:configuredProviders(c.env),clerk:clerkConfig(c.env),local:localAuthReady(c.env)}));
 auth.post('/clerk',async c=>{
   if(c.req.header('Origin')!==origin(c))fail(403,'csrf','Origin mismatch.');
   if(!clerkConfig(c.env))fail(404,'not_found','This sign-in method is unavailable.');
@@ -131,7 +131,7 @@ auth.get('/callback/:provider',async c=>{
   return c.redirect(actor?safeReturn(next.return_path):'/onboarding?return='+encodeURIComponent(safeReturn(next.return_path)));
 });
 auth.post('/local',async c=>{
-  if(!isFixture(c.env)||!c.env.LOCAL_AUTH_TOKEN)fail(404,'not_found','Not found.');
+  if(!localAuthReady(c.env))fail(404,'not_found','Not found.');
   if(c.req.header('Origin')!==origin(c))fail(403,'csrf','Origin mismatch.');
   await edgeRate(c,'local:auth');
   const data=await body(c);

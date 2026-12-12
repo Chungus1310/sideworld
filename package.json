@@ -26,17 +26,19 @@
     "seed:worker": "wrangler d1 execute sideworld --local --file=fixtures/seed.sql"
   },
   "dependencies": {
+    "dompurify": "^3.5.1",
     "hono": "4.13.13",
     "lucide-react": "0.562.0",
+    "marked": "^18.4.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-router": "7.18.2"
   },
   "devDependencies": {
     "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
     "typescript": "5.9.3",
     "vite": "7.3.6",
-    "@types/react-dom": "19.2.4",
     "wrangler": "4.171.1"
   }
 }

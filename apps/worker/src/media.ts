@@ -4,7 +4,7 @@ import { blockPair,cte,ctx,postWhere } from './access.ts';
 import { all,body,content,fail,id,isFixture,jsonify,member,one,rate,run,sql,viewer,type Binding,type C,type Env } from './base.ts';
 
 export const mediaRoutes=new Hono<Binding>();
-export const webMediaReady=(env:Env)=>env.WEB_MEDIA_ENABLED==='true'||isFixture(env);
+export const webMediaReady=(env:Env)=>env.WEB_MEDIA_ENABLED==='true'||(env.WEB_MEDIA_ENABLED===undefined&&isFixture(env));
 export const imageGenerationReady=(env:Env)=>env.IMAGE_GEN_ENABLED==='true'&&
   (env.DEPLOYMENT_MODE==='guarded_demo'?!!env.UNOROUTER_API_KEY&&env.PROVIDER_TERMS_REVIEWED==='true':!!env.IMAGE_AI);
 export function commonsAssetUrl(value:unknown){
@@ -32,20 +32,20 @@ export const mediaProjection=(id:string)=>`(SELECT json_object('id',m.id,'alt',m
 export async function checkAttachment(c:C,value:unknown,uid:string){
   if(value==null)return null;
   if(typeof value!=='string'||!await one(c.env.DB,`SELECT id FROM media WHERE id=? AND status='approved'
-    AND (origin='gallery' OR (owner=? AND origin IN ('generated','link')))`,String(value),uid))
+    AND (origin IN ('gallery','giphy') OR (owner=? AND origin IN ('generated','link')))`,String(value),uid))
     return fail(422,'attachment','Choose an available image.');
   return value;
 }
 
 mediaRoutes.get('/',async c=>jsonify(c,await all(c.env.DB,"SELECT id,alt,credit,license FROM media WHERE origin='seed' AND status='approved' ORDER BY id LIMIT 40")));
 mediaRoutes.get('/gallery',async c=>jsonify(c,await all(c.env.DB,`SELECT id,alt,credit,license FROM media
-  WHERE origin='gallery' AND status='approved' ORDER BY id LIMIT 48`)));
+  WHERE origin IN ('gallery','giphy') AND status='approved' ORDER BY created_at DESC,id LIMIT 48`)));
 
 mediaRoutes.get('/:id',async c=>{
   const mediaId=c.req.param('id'),db=c.env.DB;
   const item=await one(db,"SELECT path,origin,owner FROM media WHERE id=? AND status='approved'",mediaId);
   if(!item)return fail(404,'not_found','This image is unavailable.');
-  if((item.origin==='seed'||item.origin==='gallery')&&/^\/(?:avatars|fandom)\/[a-z0-9_-]+\.(?:png|jpg|webp|gif)$/.test(item.path))
+  if(item.origin==='seed'&&/^\/(?:avatars|scenes)\/[a-z0-9_-]+\.(?:png|jpg|webp|gif|svg)$/.test(item.path))
     return c.redirect(item.path);
   if(!['generated','link','commons','giphy'].includes(item.origin))return fail(404,'not_found','This image is unavailable.');
   if(item.owner!==viewer(c)?.id){

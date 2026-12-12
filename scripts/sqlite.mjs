@@ -3,7 +3,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 
 export function openDB(location=':memory:') {
   const sqlite=new DatabaseSync(location);
-  sqlite.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;');
+  // WAL lets browser-test readers poll while the scheduler commits; a long
+  // busy_timeout absorbs contention spikes instead of failing a whole tick.
+  sqlite.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;${location!==':memory:'?' PRAGMA journal_mode=WAL;':''}`);
   const changes=sqlite.prepare('SELECT changes() count');
   class LocalStatement {
     constructor(query,args=[]){this.query=query;this.args=args;}
