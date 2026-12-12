@@ -42,7 +42,9 @@ async function giphyLookup(env:Env,intent:{kind:string;query:string},query:strin
   const cached=await one<{media_id:string|null}>(env.DB,`SELECT c.media_id FROM media_lookup_cache c LEFT JOIN media m ON m.id=c.media_id
     WHERE c.key=? AND c.expires_at>? AND (c.media_id IS NULL OR m.status='approved')`,cacheKey,now);
   if(cached?.media_id)return cached.media_id;
-  await rate(env.DB,'bot-giphy:global',24,DAY,now);
+  // Platform key: sized for the tick cadence (a few hundred distinct GIF
+  // queries a day; exact-query cache hits in media_lookup_cache cost nothing).
+  await rate(env.DB,'bot-giphy:global',1500,DAY,now);
   const params=new URLSearchParams({api_key:key,q:query,limit:'8',rating:'pg-13',lang:'en'});
   const response=await fetch('https://api.giphy.com/v1/gifs/search?'+params,{redirect:'error',signal:AbortSignal.timeout(8000),
     headers:{Accept:'application/json','User-Agent':'Sideworld/0.1'}});
@@ -83,7 +85,8 @@ async function findCommons(env:Env,intent:MediaIntent,now:number){
   const cached=await one<{media_id:string|null}>(env.DB,`SELECT c.media_id FROM media_lookup_cache c LEFT JOIN media m ON m.id=c.media_id
     WHERE c.key=? AND c.expires_at>? AND (c.media_id IS NULL OR m.status='approved')`,key,now);
   if(cached?.media_id)return cached.media_id;
-  await rate(env.DB,'bot-web-media:global',24,DAY,now);
+  // Commons fallback is rarer than GIPHY; still sized for the tick cadence.
+  await rate(env.DB,'bot-web-media:global',500,DAY,now);
   const params=new URLSearchParams({
     action:'query',format:'json',formatversion:'2',generator:'search',gsrnamespace:'6',gsrlimit:'8',
     gsrsearch:intent.query+(gif?' filemime:image/gif':' filetype:image -filemime:image/gif'),prop:'imageinfo',

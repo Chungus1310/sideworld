@@ -1,4 +1,4 @@
-import { dmGifQueries,lifeLimits,stableHash,validateActions,validateLifeEvents,validateWorldEvent,type Action,type Permission } from '../../../packages/sim-core/src/index.ts';
+import { dmGifQueries,lifeLimits,POST_INTERVAL,stableHash,validateActions,validateLifeEvents,validateWorldEvent,type Action,type LifeEvent,type Permission,type WorldEvent } from '../../../packages/sim-core/src/index.ts';
 import { all,bounded,one,run,sql, type Env,type Row } from './base.ts';
 import { cappedRoute,paidMaxInput,paidMaxOutput,unoOrigin as BASE } from './unorouter.ts';
 export const fixtureModel='sideworld-fixture';
@@ -163,12 +163,12 @@ function chooseOutput(message:Row,toolEnabled:boolean){
 // stay for paid and user-triggered calls. Lane attempts live above 100 so
 // they never collide with the job-level attempts of the sequential path.
 async function reserveLane(env:Env,job:Row,model:string,role:string,tokens:number,cost:number,day:number,
-  laneDaily:number,attempt:number,now:number,relaxed:boolean):Promise<string|null>{
+  laneDaily:number,tokenCap:number,attempt:number,now:number,relaxed:boolean):Promise<string|null>{
   const iid=crypto.randomUUID();
   const allowed=await one(env.DB,`INSERT INTO inference_runs(id,job_id,attempt,owner,model,role,status,tokens,day,created_at,cost_micros)
     SELECT ?,?,?,?,?,?,'reserved',?,?,?,? WHERE EXISTS(SELECT 1 FROM jobs WHERE id=? AND status='running' AND lease_token=? AND lease_until>?)
     AND (SELECT count(*) FROM inference_runs WHERE day=?)<?
-    AND (SELECT coalesce(sum(tokens),0) FROM inference_runs WHERE day=?)+?<=420000
+    AND (SELECT coalesce(sum(tokens),0) FROM inference_runs WHERE day=?)+?<=?
     AND (SELECT count(*) FROM inference_runs WHERE day=? AND role='director') < CASE WHEN ?='director' THEN 100 ELSE 1000 END
     AND (? IS NULL OR (SELECT count(*) FROM inference_runs WHERE day=? AND owner=?)<10)
     AND (SELECT count(*) FROM inference_runs WHERE status='reserved' AND created_at>?)<?
@@ -176,7 +176,7 @@ async function reserveLane(env:Env,job:Row,model:string,role:string,tokens:numbe
     AND (?=0 OR ((SELECT count(*) FROM inference_runs WHERE day=? AND cost_micros>0)<?
       AND (SELECT coalesce(sum(cost_micros),0) FROM inference_runs WHERE day=? AND cost_micros>0)+?<=?))
     ON CONFLICT(job_id,attempt) DO NOTHING RETURNING id`,iid,job.id,attempt,job.owner,model,role,tokens,day,now,cost,
-    job.id,job.lease_token,now,day,laneDaily,day,tokens,day,role,job.owner,day,job.owner,now-45_000,relaxed?6:2,
+    job.id,job.lease_token,now,day,laneDaily,day,tokens,tokenCap,day,role,job.owner,day,job.owner,now-45_000,relaxed?6:2,
     relaxed?1:0,model,day,now-60_000,
     cost,day,job.kind==='react'?paidDailyLimit:paidBackgroundLimit,day,cost,paidDailyMicros);
   return allowed?.id??null;
@@ -188,8 +188,8 @@ async function reserveLane(env:Env,job:Row,model:string,role:string,tokens:numbe
 // a provider issue, and the next tick retries fresh anyway. Server-asked 429
 // backoffs are still honored everywhere.
 async function runLane(env:Env,job:Row,input:InferenceInput,system:string,prompt:string,output:number,tokens:number,
-  lane:{model:string;group?:string;runId:string;world:boolean;timeout:boolean;cooldown:boolean},now:number){
-  const {model,group,runId,world,timeout,cooldown}=lane;
+  lane:{model:string;group?:string;runId:string;world:boolean;timeout:boolean;cooldown:boolean;signal?:AbortSignal},now:number){
+  const {model,group,runId,world,timeout,cooldown,signal}=lane;
   try{
     const toolEnabled=job.error!=='invalid_model_output'&&env.AI_TOOL_MODELS?.split(',').map(value=>value.trim()).includes(model)===true;
     const promptMessages=[{role:'system',content:system},{role:'user',content:prompt}];
@@ -199,7 +199,7 @@ async function runLane(env:Env,job:Row,input:InferenceInput,system:string,prompt
       ...(toolEnabled?{tools:[actionTool(input)]}:nativeJsonModels.has(model)?{response_format:{type:'json_object'}}:{}),
       ...(model==='glm-5.3-flash'||model==='glm-5.3-flash:free'||model==='deepseek-v4.1-flash-1017'||model==='deepseek-v4.1-flash-1017:free'?{reasoning_effort:'high'}:{}),
     };
-    const res=await fetch(BASE+'/v1/chat/completions',{method:'POST',redirect:'error',...(timeout?{signal:AbortSignal.timeout(90_000)}:{}),
+    const res=await fetch(BASE+'/v1/chat/completions',{method:'POST',redirect:'error',...(timeout?{signal:AbortSignal.timeout(90_000)}:signal?{signal}:{}),
       headers:{Authorization:'Bearer '+env.UNOROUTER_API_KEY,'Content-Type':'application/json',Accept:'application/json',...(group?{'X-Group':group}:{})},
       body:JSON.stringify(wire)});
     if(!res.ok){
@@ -236,8 +236,15 @@ async function runLane(env:Env,job:Row,input:InferenceInput,system:string,prompt
     await run(env.DB,"UPDATE inference_runs SET status='validated',actual_tokens=?,provider_id=?,latency=? WHERE id=?",usage,providerId,Date.now()-now,runId);
     return {actions:parsed.actions as Action[],event,runId};
   }catch(error){
+    // A lane aborted after a sibling already won is not a failure: park it as
+    // cancelled so it never blocks future budgets or cooldowns.
+    if(error instanceof Error&&error.name==='AbortError'){
+      await run(env.DB,"UPDATE inference_runs SET status='cancelled',error='lane_cancelled',latency=? WHERE id=?",Date.now()-now,runId);
+      throw new InferenceError('lane_cancelled',null);
+    }
     const e=error instanceof InferenceError?error:new InferenceError(error instanceof Error&&error.name==='TimeoutError'?'provider_timeout':'provider_unavailable',120_000);
-    await run(env.DB,"UPDATE inference_runs SET status='failed',error=?,latency=? WHERE id=?",e.code,Date.now()-now,runId);
+    const upd=await run(env.DB,"UPDATE inference_runs SET status='failed',error=?,latency=? WHERE id=?",e.code,Date.now()-now,runId);
+
     // Server-asked 429 backoffs are honored on every lane; other free-lane
     // failures write no cooldown (the next tick retries fresh anyway).
     if((cooldown||e.code==='provider_429')&&e.code!=='provider_refused'&&e.code!=='invalid_model_output'&&(e.code==='provider_429'||e.code==='provider_unavailable'||e.code==='provider_timeout'||e.delay===null))await run(env.DB,
@@ -248,41 +255,50 @@ async function runLane(env:Env,job:Row,input:InferenceInput,system:string,prompt
 }
 
 // World-tick strategy: race every free model in parallel and commit the first
-// valid reply. If the whole round fails, race once more. Only then fall back
+// valid reply. The winner aborts the losers' in-flight fetches (no timeouts —
+// a provider issue will not fix itself by waiting, and the next tick retries
+// anyway). If the whole round fails, race once more. Only then fall back
 // to paid (glm first) sequentially. React/DM paths are untouched.
 async function raceWorld(env:Env,job:Row,input:InferenceInput,system:string,prompt:string,output:number,tokens:number,now:number,
-  race:{orderedFree:string[];orderedPaid:string[];paidAllowlist:string[];day:number;laneDaily:number;role:string;failed:Set<string>}){
-  const {orderedFree,orderedPaid,paidAllowlist,day,laneDaily,role,failed}=race;
+  race:{orderedFree:string[];orderedPaid:string[];paidAllowlist:string[];day:number;laneDaily:number;tokenCap:number;role:string;failed:Set<string>}){
+  const {orderedFree,orderedPaid,paidAllowlist,day,laneDaily,tokenCap,role,failed}=race;
   const order=(list:string[])=>[...list.filter(model=>!failed.has(model)),...list.filter(model=>failed.has(model))];
   let lastError:InferenceError|undefined,salvageable=false;
   const note=(failure:unknown)=>{
     const err=failure instanceof InferenceError?failure:new InferenceError('provider_unavailable',120_000);
+    if(err.code==='lane_cancelled')return;
     if(!lastError||(err.delay??Infinity)<(lastError.delay??Infinity))lastError=err;
   };
   for(const round of [1,2]){
     const lanes=order(orderedFree);
     if(!lanes.length)break;
-    let seq=0;
-    const settled=await Promise.allSettled(lanes.map(async (model,lane)=>{
+    const controller=new AbortController();
+    const finished:{actions:Action[];event?:{worldEvent:WorldEvent;lifeEvents:Record<string,LifeEvent>};runId:string}[]=[];
+    const settled=await Promise.all(lanes.map(async (model,lane)=>{
       const attempt=job.attempt*100+round*10+lane;
       let group:string|undefined;
       try{group=(await checkOffer(env,model,now)).group;}
-      catch(error){note(error as InferenceError);throw error;}
-      const runId=await reserveLane(env,job,model,role,tokens,0,day,laneDaily,attempt,now,true);
-      if(!runId){note(new InferenceError('budget_or_cooldown',70_000));throw new InferenceError('budget_or_cooldown',70_000);}
+      catch(error){note(error);return {cancelled:true,runId:null};}
+      const runId=await reserveLane(env,job,model,role,tokens,0,day,laneDaily,tokenCap,attempt,now,true);
+      if(!runId){note(new InferenceError('budget_or_cooldown',70_000));return {cancelled:true,runId:null};}
       try{
-        const won=await runLane(env,job,input,system,prompt,output,tokens,{model,group,runId,world:true,timeout:false,cooldown:false},now);
-        return {...won,seq:seq++};
+        const won=await runLane(env,job,input,system,prompt,output,tokens,
+          {model,group,runId,world:true,timeout:false,cooldown:false,signal:controller.signal},now);
+        finished.push({actions:won.actions,event:won.event,runId});
+        if(finished.length===1)controller.abort();
+        return {cancelled:false,runId};
       }catch(error){
         if(error instanceof InferenceError&&error.code==='missing_post')salvageable=true;
-        throw error;
+        note(error);
+        return {cancelled:error instanceof InferenceError&&error.code==='lane_cancelled',runId};
       }
     }));
-    const wins=settled.flatMap(entry=>entry.status==='fulfilled'?[entry.value]:[]).sort((a,b)=>a.seq-b.seq);
-    for(const entry of settled)if(entry.status==='rejected')note(entry.reason);
-    const late=wins.slice(1).map(win=>win.runId);
-    if(late.length)await run(env.DB,`UPDATE inference_runs SET status='cancelled' WHERE id IN (${late.map(()=>'?').join(',')})`,...late);
-    if(wins.length)return {actions:wins[0].actions,event:wins[0].event,runId:wins[0].runId};
+    const winner=finished[0];
+    // Only a real winner orphans siblings into cancelled: with no winner
+    // every lane already settled itself as failed and keeps that status.
+    const late=winner?new Set(settled.filter(entry=>!entry.cancelled&&entry.runId&&entry.runId!==winner.runId).map(entry=>entry.runId as string)):new Set<string>();
+    if(late.size)await run(env.DB,`UPDATE inference_runs SET status='cancelled' WHERE id IN (${[...late].map(()=>'?').join(',')})`,...late);
+    if(winner)return {actions:winner.actions,event:winner.event,runId:winner.runId};
   }
   if(salvageable)throw new InferenceError('missing_post',45_000);
   for(const model of order(orderedPaid)){
@@ -291,7 +307,7 @@ async function raceWorld(env:Env,job:Row,input:InferenceInput,system:string,prom
     try{group=(await checkOffer(env,model,now)).group;}
     catch(error){note(error as InferenceError);continue;}
     const cost=Math.ceil((tokens-output+800)*paidMaxInput+output*paidMaxOutput);
-    const runId=await reserveLane(env,job,model,role,tokens,paidAllowlist.includes(model)?cost:0,day,laneDaily,attempt,now,false);
+    const runId=await reserveLane(env,job,model,role,tokens,paidAllowlist.includes(model)?cost:0,day,laneDaily,tokenCap,attempt,now,false);
     if(!runId){note(new InferenceError('budget_or_cooldown',70_000));continue;}
     try{
       return await runLane(env,job,input,system,prompt,output,tokens,{model,group,runId,world:true,timeout:true,cooldown:true},now);
@@ -342,11 +358,17 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
   const models=[...candidates.filter(model=>!failed.has(model)),...candidates.filter(model=>failed.has(model))];
   let model:string|undefined, runId:string|undefined, group:string|undefined, offerVerified=false, lastError:InferenceError|undefined;
   const daily=Math.min(96,Math.max(1,Number(env.MAX_DAILY_CALLS)||48)),day=Math.floor(now/86_400_000);
-  // Leave slots for replies to consenting people even after the scheduled cast runs.
-  const laneDaily=env.DEPLOYMENT_MODE==='guarded_demo'&&job.kind!=='react'?Math.max(1,daily-8):daily;
+  // Scheduled world ticks run around the clock: size their daily run/token
+  // budgets from the cadence (ticks/day x lanes + headroom), not from the old
+  // 3/hour demo allowance that starved the feed by midday. User-triggered
+  // replies keep the conservative allowance.
+  const ticksPerDay=Math.max(1,Math.ceil(86_400_000/POST_INTERVAL));
+  const scheduledDaily=ticksPerDay*6, scheduledTokens=scheduledDaily*20_000;
+  const laneDaily=job.kind==='world'?scheduledDaily:(env.DEPLOYMENT_MODE==='guarded_demo'&&job.kind!=='react'?Math.max(1,daily-8):daily);
+  const tokenCap=job.kind==='world'?scheduledTokens:420_000;
   const role=input.kind==='dm'?'dm_writer':input.kind==='world'?'director':'social_writer';
   if(isAuto&&!fixtureMode)return raceWorld(env,job,input,system,prompt,output,tokens,now,
-    {orderedFree,orderedPaid,paidAllowlist,day,laneDaily,role,failed});
+    {orderedFree,orderedPaid,paidAllowlist,day,laneDaily,tokenCap,role,failed});
   for(const candidate of models){
     try{group=fixtureMode?undefined:(await checkOffer(env,candidate,now)).group;}catch(error){
       const failure=error as InferenceError;
@@ -359,7 +381,7 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
     const allowed=await one(env.DB,`INSERT INTO inference_runs(id,job_id,attempt,owner,model,role,status,tokens,day,created_at,cost_micros)
       SELECT ?,?,?,?,?,?,'reserved',?,?,?,? WHERE EXISTS(SELECT 1 FROM jobs WHERE id=? AND status='running' AND lease_token=? AND lease_until>?)
       AND (SELECT count(*) FROM inference_runs WHERE day=?)<?
-      AND (SELECT coalesce(sum(tokens),0) FROM inference_runs WHERE day=?)+?<=420000
+      AND (SELECT coalesce(sum(tokens),0) FROM inference_runs WHERE day=?)+?<=?
       AND (SELECT count(*) FROM inference_runs WHERE day=? AND role='director') < CASE WHEN ?='director' THEN 100 ELSE 1000 END
       AND (? IS NULL OR (SELECT count(*) FROM inference_runs WHERE day=? AND owner=?)<10)
       AND (SELECT count(*) FROM inference_runs WHERE status='reserved' AND created_at>?)<2
@@ -367,7 +389,7 @@ export async function generate(env:Env,job:Row,input:InferenceInput,fixtureMode:
       AND (?=0 OR ((SELECT count(*) FROM inference_runs WHERE day=? AND cost_micros>0)<?
         AND (SELECT coalesce(sum(cost_micros),0) FROM inference_runs WHERE day=? AND cost_micros>0)+?<=?))
       ON CONFLICT(job_id,attempt) DO NOTHING RETURNING id`,iid,job.id,job.attempt,job.owner,candidate,role,tokens,day,now,cost,
-      job.id,job.lease_token,now,day,laneDaily,day,tokens,day,role,job.owner,day,job.owner,now-45_000,Number(fixtureMode),candidate,day,now-60_000,
+      job.id,job.lease_token,now,day,laneDaily,day,tokens,tokenCap,day,role,job.owner,day,job.owner,now-45_000,Number(fixtureMode),candidate,day,now-60_000,
       cost,day,job.kind==='react'?paidDailyLimit:paidBackgroundLimit,day,cost,paidDailyMicros);
     if(allowed){model=candidate;runId=iid;break;}
   }

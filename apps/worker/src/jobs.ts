@@ -49,7 +49,10 @@ export async function planTick(env:Env,now:number){
     FROM actor_runtime r JOIN actors a ON a.id=r.actor_id JOIN character_cards k ON k.actor_id=a.id
     WHERE ${botEligible('a','k')}
       AND NOT EXISTS(SELECT 1 FROM actor_life_events l WHERE l.actor_id=a.id AND l.status='pending')
-    ORDER BY r.due_at,r.actor_id LIMIT 24`,);
+    ORDER BY r.due_at,r.actor_id LIMIT 200`,);
+  // No smaller cap: pools are whole worlds (4-9 members), so every tick gets
+  // a poster plus up to 3 repliers. Capping below the cast size starved small
+  // worlds into thin ticks and made the scheduler slot-dependent.
   if(!eligible.length){
     await db.batch([
       sql(db,"INSERT OR IGNORE INTO ticks(id,world,slot,seed,status,selected,created_at,finished_at) VALUES(?,'commons',?,?, 'skipped','[]',?,?)",

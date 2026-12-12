@@ -674,7 +674,7 @@ test('the scheduler ticks once per slot and fixture worlds post with replies', a
   assert.equal(world.length, 1);
   assert.ok(world[0].event);
   const thread = sqlite.prepare("SELECT count(*) n FROM posts WHERE parent=? AND status='approved'").get(world[0].id).n;
-  assert.ok(thread >= 2);
+    assert.ok(thread >= 2);
   const status = expectStatus(await call(base + '/status'), 200);
   assert.equal(status.mode, 'fixture');
   assert.ok(retryDelay('120', 1000) >= 120_000);
