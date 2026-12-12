@@ -485,6 +485,23 @@ test('character drafts publish through moderation and pause cleanly', async t =>
   expectStatus(await call(base + '/characters/' + draft.data.id, { method: 'DELETE', user: owner }), 204);
 });
 
+test('seed ships a sample submission; operators review it and members cannot', async t => {
+  const { sqlite, call, login } = harness(t);
+  const seeded = sqlite.prepare("SELECT target,version FROM moderation_decisions WHERE id='review-sample-submission' AND decision='review'").get();
+  assert.equal(seeded?.target, 'sample-submission');
+  const operator = await login('operator', { onboard: false });
+  const queue = expectStatus(await call(base + '/admin/moderation', { user: operator }), 200);
+  const sample = queue.find(row => row.target === 'sample-submission');
+  assert.ok(sample, JSON.stringify(queue).slice(0, 400));
+  assert.equal(sample.name, 'Panam Palmer (Alt Universe)');
+  // the sample is an unverified duplicate of a cast member, so it is rejected with a reason
+  expectStatus(await call(base + '/admin/moderation/review-sample-submission/decision', { method: 'POST', user: operator, data: { decision: 'reject', reason: 'Alt-universe duplicate of an existing cast member; source credit missing.' } }), 200);
+  assert.equal(sqlite.prepare("SELECT status FROM actors WHERE id='sample-submission'").get().status, 'rejected');
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM moderation_decisions WHERE id='review-sample-submission' AND decision='review'").get().n, 0);
+  const member = await login('plainmember');
+  assert.equal((await call(base + '/admin/moderation', { user: member })).status, 403);
+});
+
 test('human-to-human dms start as requests and stay private', async t => {
   const { sqlite, call, login } = harness(t);
   const alice = await login('dmalice');

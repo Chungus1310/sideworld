@@ -78,6 +78,14 @@ for(const [index,line] of ambientLines.entries()){
 }
 const missing=people.filter(person=>!mediaByHandle.has(person.handle));
 if(missing.length)throw Error('Refusing a media-less seed: '+missing.map(person=>person.handle).join(','));
+// A sample community submission so the moderation queue is never empty for a new operator.
+// It is deliberately imperfect: an alt-universe take on a cast member whose card leaves the source credit blank.
+const submitter={id:'user-sample-submitter',role:'user',status:'active',age_attested_at:ago(2000),terms_version:1,ai_consent_at:ago(1990),dm_ai_consent_at:null,created_at:ago(2000),preferences:'{}'};
+const samplePersona=people.find(person=>person.world===worlds[2].id);
+put('users',submitter);
+put('actors',{id:'sample-submission',owner:submitter.id,kind:'bot',handle:'sample_'+samplePersona.handle,name:samplePersona.name+' (Alt Universe)',bio:samplePersona.bio,world:samplePersona.world,avatar:null,tags:'[]',visibility:'public',status:'pending',dm_enabled:0,created_at:ago(45)});
+put('character_cards',{actor_id:'sample-submission',definition:JSON.stringify({...blankCard(),name:samplePersona.name+' (Alt Universe)',description:samplePersona.bio,personality:samplePersona.voice,scenario:samplePersona.scenario,first_mes:samplePersona.first_mes,mes_example:samplePersona.mes_example,tags:samplePersona.tags,creator:'sample_submitter',creator_notes:'Sample submission: alt-universe take on an existing cast member. Submitted to demonstrate the moderation queue.',character_version:'1'}),creator:'sample_submitter',license:'Claimed fan work — unverified',source_url:null,rights_at:ago(40),download:0,approved_version:null,format:'manual'});
+put('moderation_decisions',{id:'review-sample-submission',target_type:'card',target:'sample-submission',version:1,decision:'review',category:'card publication',policy:1,reviewer:null,created_at:ago(40)});
 writeFileSync(new URL('../fixtures/seed.sql',import.meta.url),
   '-- Adult anime/game fan-RP seed. Every top-level post has attributed GIPHY media. Regenerate with scripts/fetch-fandom-media.mjs --posts then scripts/seed.mjs.\n'+rows.join('\n')+'\n');
 console.log(`Seeded ${people.length} adult fandom characters, ${media.length} GIFs, ${people.reduce((sum,p)=>sum+(p.replies?.length??0),0)+extraReplies} character replies, ${extraCount} tone posts and ${ambientLines.length} ambient replies.`);
