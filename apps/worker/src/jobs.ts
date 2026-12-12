@@ -585,7 +585,10 @@ export async function processJob(env:Env,jid:string,now=Date.now()){
         now+(e.delay??70_000),now,e.code,job.id,job.lease_token);return;
     }
     const retry=e.delay!==null&&job.attempt<job.max_attempts;
-    await finish(env,job,retry?'retry':'dead',e.code,retry?Math.max(e.delay!,30_000*job.attempt):null,now);
+    // A missing post is a fixable model slip: retry promptly without burning a
+    // backoff multiplier, and the retry prompt explicitly demands the post first.
+    const delay=e.code==='missing_post'?Math.min(e.delay??45_000,45_000):retry?Math.max(e.delay!,30_000*job.attempt):null;
+    await finish(env,job,retry?'retry':'dead',e.code,delay,now);
   }
 }
 export async function scheduled(env:Env,now=Date.now()){
@@ -638,7 +641,7 @@ jobRoutes.post('/:id/retry',async c=>{
   await rate(db,'retry:'+u.id,5,86_400_000);
   const result=await one(db,`UPDATE jobs SET status='retry',max_attempts=4,run_after=?,updated_at=?,error='manual_retry',lease_token=NULL,lease_until=NULL
     WHERE id=? AND owner=? AND kind IN ('dm','react') AND status='dead' AND max_attempts<4 AND created_at>?
-      AND error IN ('provider_429','provider_unavailable','provider_timeout','invalid_model_output','lease_expired') RETURNING id,status,error,run_after`,now,now,c.req.param('id'),u.id,now-DAY);
+      AND error IN ('provider_429','provider_unavailable','provider_timeout','invalid_model_output','missing_post','lease_expired') RETURNING id,status,error,run_after`,now,now,c.req.param('id'),u.id,now-DAY);
   if(!result)return fail(409,'job_state','This job is not eligible for another retry.');
   return jsonify(c,result);
 });

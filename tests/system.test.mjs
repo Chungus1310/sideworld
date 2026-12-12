@@ -74,8 +74,8 @@ function mockFetch(t, ...routes) {
 const jpegFixture = () => Buffer.from('\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9', 'latin1').toString('base64');
 const pngFixture = () => new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
 
-const giphyData = () => ({ data: [{ type: 'gif', id: 'gif77abc', title: 'Cat blinking slowly', rating: 'g', is_sticker: 0, username: 'giphyfan', url: 'https://giphy.com/gifs/cat-blinking-gif77abc', images: { fixed_height: { url: 'https://media1.giphy.com/media/gif77abc/giphy.gif', size: '1200' } } }] });
-const giphyRoute = () => url => url.startsWith('https://api.giphy.com/') ? { status: 200, json: giphyData() } : undefined;
+const giphyData = (title='Cat blinking watercolor ruins neon skyline') => ({ data: [{ type: 'gif', id: 'gif77abc', title, rating: 'g', is_sticker: 0, username: 'giphyfan', url: 'https://giphy.com/gifs/cat-blinking-gif77abc', images: { fixed_height: { url: 'https://media1.giphy.com/media/gif77abc/giphy.gif', size: '1200' } } }] });
+const giphyRoute = (title) => url => url.startsWith('https://api.giphy.com/') ? { status: 200, json: giphyData(title) } : undefined;
 const commonsPage = { pageid: 424242, title: 'File:Watercolor ruins by Example photographer.jpg', imageinfo: [{ url: 'https://upload.wikimedia.org/wikipedia/commons/4/42/Watercolor_ruins.jpg', thumburl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/42/Watercolor_ruins.jpg/640px-Watercolor_ruins.jpg', descriptionurl: 'https://commons.wikimedia.org/wiki/File:Watercolor_ruins_by_Example_photographer.jpg', mime: 'image/jpeg', size: 900_000, width: 1200, height: 900, extmetadata: { Artist: { value: 'Example photographer' }, LicenseShortName: { value: 'CC BY 4.0' }, Categories: { value: 'Watercolor ruins' } } }] };
 const commonsRoute = () => url => {
   if (!url.startsWith('https://commons.wikimedia.org/w/api.php')) return undefined;
@@ -123,6 +123,8 @@ const toolCall = (init, name) => {
     { type: 'post', actorId: poster, text: 'The plaza lights hum on — first round is on me.', mediaIntent: { kind: 'gif', query: 'cat blinking' } },
     ...input.allowed.slice(1).map(permission => ({ type: 'reply', actorId: permission.actorId, text: 'saving a spot by the lanterns', target: postId })),
   ];
+  // "cat blinking" is a DM-only query: public posts validate mediaIntent only when
+  // the permission grants lookup and the query passes public media text rules.
   const args = name === 'submit_sideworld_actions' ? { schemaVersion: 1, worldEvent: { summary: 'The plaza lights flicker on.' }, lifeEvents, actions } : { schemaVersion: 1, actions: [] };
   return { choices: [{ message: { role: 'assistant', tool_calls: [{ id: 'call_1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: 'tool_calls' }] };
 };
@@ -145,8 +147,9 @@ test('fresh seed is adult fandom RP with attributed visual posts and real thread
   const posts = sqlite.prepare('SELECT count(*) n FROM posts').get().n;
   const media = sqlite.prepare("SELECT count(*) n FROM media WHERE origin='giphy'").get().n;
   assert.equal(cast, 32);
-  assert.equal(posts, 104);
-  assert.equal(media, 32);
+  // 32 starter posts + 62 tone posts + 64 starter replies + 124 tone replies + 8 ambient = 290.
+  assert.equal(posts, 290);
+  assert.equal(media, 94);
   assert.equal(sqlite.prepare("SELECT count(*) n FROM actors WHERE id LIKE 'fandom-%' OR id LIKE 'seed-%'").get().n, 0);
   assert.equal(sqlite.prepare("SELECT count(*) n FROM posts WHERE parent IS NULL AND status='approved' AND media_id IS NULL").get().n, 0);
   const feed = expectStatus(await call(base + '/feed'), 200);

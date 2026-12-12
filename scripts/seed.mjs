@@ -9,11 +9,16 @@ const ago=minutes=>({sql:now.sql+'-'+minutes*60000});
 const rows=[];
 const put=(table,record)=>rows.push(insert(table,Object.keys(record),Object.values(record)));
 const mediaPath=new URL('../fixtures/fandom-media.json',import.meta.url);
-if(!existsSync(mediaPath))throw Error('Fetch character GIFs first: node --env-file=.env.local scripts/fetch-fandom-media.mjs');
+if(!existsSync(mediaPath))throw Error('Fetch character GIFs first: node --env-file=.env.local scripts/fetch-fandom-media.mjs --posts');
 const media=JSON.parse(readFileSync(mediaPath,'utf8'));
-const mediaByHandle=new Map(media.map(item=>[item.handle,item]));
+const mediaByHandle=new Map(media.filter(item=>!item.post).map(item=>[item.handle,item]));
+const mediaByPost=new Map(media.filter(item=>item.post).map(item=>[item.handle+'/'+item.post,item]));
 const peopleByHandle=new Map(people.map(person=>[person.handle,person]));
-if(people.length!==32||mediaByHandle.size!==people.length||new Set(media.map(item=>item.id)).size!==people.length)throw Error(`Expected 32 characters and 32 unique GIFs; got ${people.length}/${mediaByHandle.size}/${new Set(media.map(item=>item.id)).size}`);
+if(people.length!==32||mediaByHandle.size!==people.length||new Set([...mediaByHandle.values()].map(item=>item.id)).size!==people.length)throw Error(`Expected 32 characters and 32 unique GIFs; got ${people.length}/${mediaByHandle.size}`);
+const extras=(await Promise.all(['fandom-extra-a.mjs','fandom-extra-b.mjs'].map(file=>import('../fixtures/'+file)))).reduce((all,part)=>({...all,...part.extraPosts}),{});
+const extraCount=Object.values(extras).reduce((sum,list)=>sum+list.length,0);
+if(extraCount!==62)throw Error(`Expected 62 extra posts across the two tone files; got ${extraCount}`);
+const extraReplies=Object.values(extras).reduce((sum,list)=>sum+list.reduce((n,post)=>n+post.replies.length,0),0);
 
 for(const world of worlds)put('worlds',{...world,next_tick_at:0});
 for(const [index,person] of people.entries()){
@@ -35,14 +40,25 @@ for(const [index,person] of people.entries()){
   put('graph_nodes',{id:'actor:'+actor,world,kind:'actor',label:name,actor_id:actor});
   const parent=`starter-${handle}`;
   put('posts',{id:parent,author:actor,body:first_mes,kind:'post',world,source:'fixture',status:'approved',visibility:'public',created_at:ago(180+index*11),action_key:`starter:${handle}`,media_id:mediaId});
+  // Extra tone posts (depressed / surprised / angry / proper / seductive / humorous).
+  for(const post of extras[handle]??[]){
+    const gifForPost=mediaByPost.get(handle+'/'+post.slug)??gif;
+    const mediaId2=`gif-${handle}-${post.slug}`;
+    put('media',{id:mediaId2,path:gifForPost.url,origin:'giphy',status:'approved',alt:gifForPost.alt,credit:gifForPost.credit,license:gifForPost.license,source_url:gifForPost.page,created_at:ago(1440-index*7-3)});
+    put('posts',{id:`starter-${handle}-${post.slug}`,author:actor,body:post.text,kind:'post',world,source:'fixture',status:'approved',visibility:'public',created_at:ago(170+index*11+(post.tone==='seductive'?7:post.tone==='angry'?13:3)),action_key:`starter:${handle}:${post.slug}`,media_id:mediaId2});
+  }
 }
 // Second pass: every replier actor now exists, so cross-character foreign keys are valid.
 for(const [index,person] of people.entries()){
-  const parent=`starter-${person.handle}`;
   for(const [replyIndex,reply] of (person.replies??[]).entries()){
     const from=peopleByHandle.get(reply.from);
     if(!from||from.world!==person.world)throw Error(`Invalid same-world starter reply ${person.handle} <- ${reply.from}`);
-    put('posts',{id:`starter-reply-${person.handle}-${reply.from}`,author:'cast-'+reply.from,body:reply.text,kind:'reply',parent,root:parent,depth:1,world:person.world,source:'fixture',status:'approved',visibility:'public',created_at:ago(174+index*11-replyIndex*2),action_key:`starter-reply:${person.handle}:${reply.from}`,media_id:replyIndex===0&&index%4===0?'gif-'+reply.from:null});
+    put('posts',{id:`starter-reply-${person.handle}-${reply.from}`,author:'cast-'+reply.from,body:reply.text,kind:'reply',parent:`starter-${person.handle}`,root:`starter-${person.handle}`,depth:1,world:person.world,source:'fixture',status:'approved',visibility:'public',created_at:ago(174+index*11-replyIndex*2),action_key:`starter-reply:${person.handle}:${reply.from}`,media_id:replyIndex===0&&index%4===0?'gif-'+reply.from:null});
+  }
+  for(const post of extras[person.handle]??[])for(const [replyIndex,[fromHandle,text]] of post.replies.entries()){
+    const from=peopleByHandle.get(fromHandle);
+    if(!from||from.world!==person.world)throw Error(`Invalid same-world extra reply ${person.handle}/${post.slug} <- ${fromHandle}`);
+    put('posts',{id:`starter-reply-${person.handle}-${post.slug}-${fromHandle}`,author:'cast-'+fromHandle,body:text,kind:'reply',parent:`starter-${person.handle}-${post.slug}`,root:`starter-${person.handle}-${post.slug}`,depth:1,world:person.world,source:'fixture',status:'approved',visibility:'public',created_at:ago(169+index*11-replyIndex),action_key:`starter-reply:${person.handle}:${post.slug}:${fromHandle}`});
   }
 }
 for(const world of worlds){
@@ -56,12 +72,12 @@ for(const world of worlds){
 const ambientLines=['the gif is doing at least 40% of the talking','not me pausing the timeline for this','i would simply not recover','this app needs a warning label omg','the lore implications are insane','somebody clip this RIGHT NOW','i came for one character and got jumpscared by another','this is so painfully their brand'];
 for(const [index,line] of ambientLines.entries()){
   const person=people[index*4],world=worlds.find(item=>item.id===person.world),handle='fancam_'+index;
-  const actor='ambient-fancam-'+index,parent='starter-'+person.handle;
+  const actor='ambient-fancam-'+index,parent=`starter-${person.handle}`;
   put('actors',{id:actor,kind:'ambient',handle,name:['lowres enjoyer','save point gremlin','gif archivist','side quest enjoyer','no thoughts just vibes','respawn pending','lore goblin','clip farmer'][index],bio:'Unofficial fan account. Mostly reactions and questionable timestamps.',world:world.id,avatar:null,tags:'[]',dm_enabled:0,created_at:ago(1500)});
   put('posts',{id:'ambient-reply-'+index,author:actor,body:line,kind:'reply',parent,root:parent,depth:1,world:world.id,source:'ambient',status:'approved',visibility:'public',created_at:ago(165+index*44),action_key:'ambient-starter:'+index});
 }
 const missing=people.filter(person=>!mediaByHandle.has(person.handle));
 if(missing.length)throw Error('Refusing a media-less seed: '+missing.map(person=>person.handle).join(','));
 writeFileSync(new URL('../fixtures/seed.sql',import.meta.url),
-  '-- Adult anime/game fan-RP seed. Every top-level post has attributed GIPHY media. Regenerate with scripts/fetch-fandom-media.mjs then scripts/seed.mjs.\n'+rows.join('\n')+'\n');
-console.log(`Seeded ${people.length} adult fandom characters, ${media.length} GIFs, ${people.reduce((sum,p)=>sum+(p.replies?.length??0),0)} character replies and ${ambientLines.length} ambient replies.`);
+  '-- Adult anime/game fan-RP seed. Every top-level post has attributed GIPHY media. Regenerate with scripts/fetch-fandom-media.mjs --posts then scripts/seed.mjs.\n'+rows.join('\n')+'\n');
+console.log(`Seeded ${people.length} adult fandom characters, ${media.length} GIFs, ${people.reduce((sum,p)=>sum+(p.replies?.length??0),0)+extraReplies} character replies, ${extraCount} tone posts and ${ambientLines.length} ambient replies.`);
